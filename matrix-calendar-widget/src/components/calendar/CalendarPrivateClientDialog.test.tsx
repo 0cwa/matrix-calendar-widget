@@ -277,7 +277,20 @@ describe('<CalendarPrivateClientDialog />', () => {
       screen.getByRole('button', { name: 'Revoke', exact: true }),
     );
     expect(
+      screen.getByRole('dialog', { name: 'Private calendar app access' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('combobox', { name: 'Calendar' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Close', exact: true }),
+    ).toBeInTheDocument();
+    expect(
       screen.getByText(/Revoke access created .* for “Personal calendar”\?/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Revoke access' }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }));
     expect(
