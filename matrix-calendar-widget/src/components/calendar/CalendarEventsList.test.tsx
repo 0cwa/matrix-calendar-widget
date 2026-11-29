@@ -97,6 +97,37 @@ function EventDetailsHarness() {
 }
 
 describe('<CalendarEventsList />', () => {
+  it('labels the list as this room agenda and keeps single-calendar identity accessible', () => {
+    render(
+      <CalendarEventsList
+        calendars={[{ ...calendar, color: '#336699' }]}
+        events={[event]}
+        onSelectEvent={vi.fn()}
+        roomCalendarId={calendar.id}
+      />,
+    );
+
+    expect(
+      screen.getByText('This room’s agenda · Team calendar'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /Team planning.*Team calendar/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('identifies a mixed room and personal calendar scope', () => {
+    render(
+      <CalendarEventsList
+        calendars={[calendar, { id: 'personal', name: 'Personal' }]}
+        events={[event]}
+        onSelectEvent={vi.fn()}
+        roomCalendarId={calendar.id}
+      />,
+    );
+    expect(screen.getByText('Room and personal calendars')).toBeVisible();
+    expect(screen.getByText('Team calendar')).toBeVisible();
+  });
+
   it('shows floating times in the viewer local zone', () => {
     const originalZone = Settings.defaultZone;
     Settings.defaultZone = 'Europe/Stockholm';
@@ -236,7 +267,10 @@ describe('<CalendarEventsList />', () => {
   it('names the calendar next to its configured color', () => {
     render(
       <CalendarEventsList
-        calendars={[{ ...calendar, color: '#4177d5ff' }]}
+        calendars={[
+          { ...calendar, color: '#4177d5ff' },
+          { id: 'other', name: 'Other' },
+        ]}
         events={[event]}
         onSelectEvent={vi.fn()}
       />,
@@ -259,7 +293,9 @@ describe('<CalendarEventsList />', () => {
       />,
     );
 
-    expect(screen.queryByText('Team calendar')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Team planning.*Team calendar/ }),
+    ).toBeInTheDocument();
 
     rerender(
       <CalendarEventsList

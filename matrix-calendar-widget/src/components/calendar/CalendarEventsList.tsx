@@ -45,6 +45,7 @@ export function CalendarEventsList({
   emptyState,
   events,
   onSelectEvent,
+  roomCalendarId,
 }: {
   calendars?: Calendar[];
   /**
@@ -54,6 +55,7 @@ export function CalendarEventsList({
   emptyState?: ReactNode;
   events: CalendarEvent[];
   onSelectEvent: (event: CalendarEvent) => void;
+  roomCalendarId?: string;
 }) {
   const headingId = useId();
   const { t } = useTranslation();
@@ -61,11 +63,25 @@ export function CalendarEventsList({
   const today = useViewerToday();
   const tomorrow = DateTime.fromISO(today).plus({ days: 1 }).toISODate();
   const identities = eventCalendarIdentities(calendars);
+  const hasRoomCalendar = calendars.some(({ id }) => id === roomCalendarId);
+  const hasPersonalCalendars = calendars.some(
+    ({ id }) => id !== roomCalendarId,
+  );
+  const scope = hasRoomCalendar
+    ? hasPersonalCalendars
+      ? t('calendarEvents.mixedAgenda', 'Room and personal calendars')
+      : t('calendarEvents.roomAgenda', 'This room’s agenda')
+    : t('calendarEvents.personalAgenda', 'Calendar agenda');
 
   return (
     <section aria-labelledby={headingId}>
-      <Typography id={headingId} sx={visuallyHidden} variant="h3">
-        {t('calendarEvents.title', 'Calendar events')}
+      <Typography id={headingId} px={1} py={0.5} variant="subtitle2">
+        {calendars.length === 1
+          ? t('calendarEvents.agendaWithCalendar', '{{scope}} · {{calendar}}', {
+              scope,
+              calendar: calendars[0].name,
+            })
+          : scope}
       </Typography>
 
       <Stack aria-labelledby={headingId} component="ul" m={0} p={0}>
@@ -93,12 +109,16 @@ export function CalendarEventsList({
                     <CardContent
                       sx={{
                         overflowWrap: 'anywhere',
-                        px: 1.5,
-                        py: 1,
-                        '&:last-child': { pb: 1 },
+                        px: 1.25,
+                        py: 0.5,
+                        '&:last-child': { pb: 0.5 },
                       }}
                     >
-                      <Typography fontWeight="bold" variant="body1">
+                      <Typography
+                        fontWeight="bold"
+                        lineHeight={1.25}
+                        variant="body1"
+                      >
                         {event.title}
                       </Typography>
                       <EventTime day={day} event={event} />
@@ -108,7 +128,14 @@ export function CalendarEventsList({
                         </Typography>
                       )}
                       <EventCalendar
-                        identity={identities.get(event.calendarId)}
+                        identity={
+                          identities.get(event.calendarId) ??
+                          (calendars.length === 1 &&
+                          calendars[0].id === event.calendarId
+                            ? { name: calendars[0].name }
+                            : undefined)
+                        }
+                        visuallyHideName={calendars.length === 1}
                       />
                     </CardContent>
                   </CardActionArea>
@@ -175,7 +202,13 @@ function EventTime({ day, event }: { day: string; event: CalendarEvent }) {
   );
 }
 
-function EventCalendar({ identity }: { identity?: EventCalendarIdentity }) {
+function EventCalendar({
+  identity,
+  visuallyHideName,
+}: {
+  identity?: EventCalendarIdentity;
+  visuallyHideName: boolean;
+}) {
   const theme = useTheme();
 
   if (!identity) {
@@ -183,8 +216,13 @@ function EventCalendar({ identity }: { identity?: EventCalendarIdentity }) {
   }
 
   return (
-    <Stack alignItems="center" direction="row" spacing={1}>
-      {identity.color && (
+    <Stack
+      alignItems="center"
+      direction="row"
+      spacing={1}
+      sx={visuallyHideName ? visuallyHidden : undefined}
+    >
+      {identity.color && !visuallyHideName && (
         <Box component="span" display="flex" pl="1px">
           <CalendarColorDot
             color={identity.color}
