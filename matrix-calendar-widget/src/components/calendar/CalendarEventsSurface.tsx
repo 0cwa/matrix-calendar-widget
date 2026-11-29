@@ -440,6 +440,7 @@ export function CalendarEventsSurface({
             emptyState={emptyState}
             events={filteredEvents}
             onSelectEvent={selectEvent}
+            roomCalendarId={calendars.roomCapabilities?.calendarId}
           />
         ) : (
           <>

@@ -4,6 +4,7 @@
     "label": "{{date, datetime}}"
   },
   "calendarEvents": {
+    "agendaWithCalendar": "{{scope}} · {{calendar}}",
     "delete": {
       "confirm": "Delete",
       "conflict": "This event changed elsewhere. The latest version was reloaded; review it and retry if you still want to delete it.",
@@ -231,6 +232,7 @@
     },
     "loadError": "Calendar events could not be loaded.",
     "loading": "Loading calendar events",
+    "mixedAgenda": "Room and personal calendars",
     "mixedCompatibilityNotice": "One or more calendars support additional item types. The widget displays and edits VEVENT entries only.",
     "monthDay": {
       "eventCount_one": "{{count}} event",
@@ -250,6 +252,7 @@
       "title": "No events match “{{query}}”"
     },
     "partialAvailability": "Some calendars or events could not be loaded. Available calendars are still shown.",
+    "personalAgenda": "Calendar agenda",
     "recurrence": {
       "addedDates": "Includes additional dates.",
       "changedOccurrences": "Some occurrences have their own changes.",
@@ -279,6 +282,7 @@
     },
     "refreshing": "Refreshing calendar events",
     "retry": "Retry",
+    "roomAgenda": "This room’s agenda",
     "roomCalendarUnavailable": "A team calendar isn’t available in this room. Ask a room moderator or calendar administrator to check setup.",
     "roomReminder": {
       "absoluteTrigger": "This alert is set to an exact UTC time, so a Matrix room notification cannot follow the event if it moves.",
@@ -361,7 +365,6 @@
       "wholeRoom": "Whole room",
       "wholeRoomPreview": "everyone in this room"
     },
-    "title": "Calendar events",
     "unsupportedOccurrenceProjection_one": "One event has recurrence or timezone data that the current renderer cannot safely display.",
     "unsupportedOccurrenceProjection_other": "Some events have recurrence or timezone data that the current renderer cannot safely display. Affected events: {{count}}.",
     "unsupportedRangeRecurrence_one": "The current renderer cannot safely display series with THISANDFUTURE range overrides. Affected series: {{count}}.",
