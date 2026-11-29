@@ -359,6 +359,7 @@ export function CalendarToolbar({
 
       <CalendarEventEditorDialog
         calendars={calendars.data}
+        preferredCalendarId={calendars.roomCapabilities?.calendarId}
         onClose={() => setCreateOpen(false)}
         onSaved={() => undefined}
         open={createOpen}
