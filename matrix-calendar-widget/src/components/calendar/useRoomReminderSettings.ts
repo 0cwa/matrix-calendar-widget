@@ -87,6 +87,9 @@ export function useRoomReminderSettings({
   const [snapshot, setSnapshot] = useState(emptySnapshot);
   const { options, configurations, orphanedConfigurations } = snapshot;
   const [drafts, setDrafts] = useState<Record<string, ReminderDraft>>({});
+  const [draftBaselines, setDraftBaselines] = useState<
+    Record<string, ReminderDraft>
+  >({});
   const [memberSearchQueries, setMemberSearchQueries] = useState<
     Record<string, string>
   >({});
@@ -214,7 +217,8 @@ export function useRoomReminderSettings({
           currentMembers === undefined,
         );
       }
-      setDrafts(next);
+      setDrafts((current) => ({ ...next, ...current }));
+      setDraftBaselines((current) => ({ ...next, ...current }));
     }
     setLoading(false);
   }, [
@@ -237,6 +241,7 @@ export function useRoomReminderSettings({
     updateSnapshot(emptySnapshot());
     updateStatus(canManageReminders && reminderRepository ? 'loading' : 'idle');
     setDrafts({});
+    setDraftBaselines({});
     setMemberSearchQueries({});
     setRoomRecipients([]);
     setRoomMembersUnavailable(false);
@@ -333,6 +338,7 @@ export function useRoomReminderSettings({
         const next = { ...snapshotRef.current.configurations };
         delete next[key];
         updateSnapshot({ ...snapshotRef.current, configurations: next });
+        setDraftBaselines((current) => ({ ...current, [key]: draft }));
         return;
       }
 
@@ -379,6 +385,10 @@ export function useRoomReminderSettings({
         ...snapshotRef.current,
         configurations: { ...snapshotRef.current.configurations, [key]: saved },
       });
+      setDraftBaselines((current) => ({
+        ...current,
+        [key]: { ...draft, departedUserIds: [] },
+      }));
       setDrafts((current) => ({
         ...current,
         [key]: { ...current[key], departedUserIds: [] },
@@ -418,6 +428,31 @@ export function useRoomReminderSettings({
     }
   };
 
+  const discardDrafts = useCallback(() => {
+    const restored = Object.fromEntries(
+      options.map((option) => {
+        const key = reminderOptionKey(option);
+        return [
+          key,
+          createDraft(
+            configurations[key],
+            members,
+            calendarTimezone,
+            roomMembersUnavailable,
+          ),
+        ];
+      }),
+    );
+    setDrafts(restored);
+    setDraftBaselines(restored);
+  }, [
+    options,
+    configurations,
+    members,
+    calendarTimezone,
+    roomMembersUnavailable,
+  ]);
+
   return {
     reminderRepository,
     open,
@@ -441,6 +476,16 @@ export function useRoomReminderSettings({
     configurations,
     orphanedConfigurations,
     drafts,
+    draftBaselines,
+    hasUnsavedDrafts: options.some((option) => {
+      const key = reminderOptionKey(option);
+      return (
+        drafts[key] &&
+        draftBaselines[key] &&
+        !sameEditableDraft(drafts[key], draftBaselines[key], option)
+      );
+    }),
+    discardDrafts,
     memberSearchQueries,
     setMemberSearchQueries,
     members,
@@ -454,4 +499,26 @@ export function useRoomReminderSettings({
     save,
     removeOrphan,
   };
+}
+
+export function sameEditableDraft(
+  left: ReminderDraft,
+  right: ReminderDraft,
+  option: CalendarRoomReminderAlarmOption,
+): boolean {
+  if (left.destination !== right.destination) return false;
+  if (
+    left.destination === 'users' &&
+    JSON.stringify([...left.userIds].sort()) !==
+      JSON.stringify([...right.userIds].sort())
+  )
+    return false;
+  if (left.destination !== 'off' && option.requiresAllDaySchedule) {
+    return (
+      left.allDaySchedule.daysBefore === right.allDaySchedule.daysBefore &&
+      left.allDaySchedule.localTime === right.allDaySchedule.localTime &&
+      left.allDaySchedule.timezone === right.allDaySchedule.timezone
+    );
+  }
+  return true;
 }

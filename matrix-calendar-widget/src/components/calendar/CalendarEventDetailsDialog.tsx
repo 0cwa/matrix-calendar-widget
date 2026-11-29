@@ -92,6 +92,26 @@ export function CalendarEventDetailsDialog({
   const [currentSourceEvent, setCurrentSourceEvent] = useState(sourceEvent);
   const [currentRecurrenceId, setCurrentRecurrenceId] = useState(recurrenceId);
   const [editing, setEditing] = useState(false);
+  const [reminderDraftState, setReminderDraftState] = useState({
+    dirty: false,
+    saving: false,
+  });
+  const discardReminderDrafts = useRef<() => void>(() => undefined);
+  const [pendingAction, setPendingAction] = useState<
+    (() => void) | undefined
+  >();
+  const handleReminderDraftState = useCallback(
+    (dirty: boolean, saving: boolean, discard: () => void) => {
+      discardReminderDrafts.current = discard;
+      setReminderDraftState({ dirty, saving });
+    },
+    [],
+  );
+  const requestAction = (action: () => void) => {
+    if (reminderDraftState.saving) return;
+    if (reminderDraftState.dirty) setPendingAction(() => action);
+    else action();
+  };
   const [reminderOptionsRevision, setReminderOptionsRevision] = useState(0);
   const [requestedReminderSettings, setRequestedReminderSettings] = useState<{
     calendarId: string;
@@ -199,6 +219,8 @@ export function CalendarEventDetailsDialog({
 
     if (selectionChanged) {
       setEditing(false);
+      setReminderDraftState({ dirty: false, saving: false });
+      setPendingAction(undefined);
       setRequestedReminderSettings(undefined);
       setDeleteOpen(false);
       setDeleteLoading(false);
@@ -468,7 +490,7 @@ export function CalendarEventDetailsDialog({
       <Dialog
         fullWidth
         maxWidth="sm"
-        onClose={onClose}
+        onClose={() => requestAction(onClose)}
         open={Boolean(currentEvent) && !editing}
         ref={eventDetailsDialogRef}
       >
@@ -554,11 +576,18 @@ export function CalendarEventDetailsDialog({
                       {canChangeCurrentOccurrence && currentRecurrenceId && (
                         <Stack alignItems="flex-start" spacing={1} pt={1}>
                           <Button
-                            disabled={occurrenceLoading}
+                            disabled={
+                              occurrenceLoading || reminderDraftState.saving
+                            }
                             onClick={() =>
-                              void changeOccurrenceException(
-                                currentOccurrenceExcluded ? 'remove' : 'add',
-                                currentRecurrenceId,
+                              requestAction(
+                                () =>
+                                  void changeOccurrenceException(
+                                    currentOccurrenceExcluded
+                                      ? 'remove'
+                                      : 'add',
+                                    currentRecurrenceId,
+                                  ),
                               )
                             }
                             variant="outlined"
@@ -597,11 +626,17 @@ export function CalendarEventDetailsDialog({
                                     )}
                                   </Typography>
                                   <Button
-                                    disabled={occurrenceLoading}
+                                    disabled={
+                                      occurrenceLoading ||
+                                      reminderDraftState.saving
+                                    }
                                     onClick={() =>
-                                      void changeOccurrenceException(
-                                        'remove',
-                                        exdate,
+                                      requestAction(
+                                        () =>
+                                          void changeOccurrenceException(
+                                            'remove',
+                                            exdate,
+                                          ),
                                       )
                                     }
                                   >
@@ -711,7 +746,10 @@ export function CalendarEventDetailsDialog({
                     openRequest={reminderSettingsOpenRequest}
                     popperContainer={getEventDetailsDialogElement}
                     refreshToken={reminderOptionsRevision}
-                    onEditCalendarReminder={() => setEditing(true)}
+                    onEditCalendarReminder={() =>
+                      requestAction(() => setEditing(true))
+                    }
+                    onDraftStateChange={handleReminderDraftState}
                   />
                 )}
               </Stack>
@@ -724,8 +762,12 @@ export function CalendarEventDetailsDialog({
             >
               <Button
                 color="error"
-                disabled={!canMutate || Boolean(missingOccurrenceSelectionKey)}
-                onClick={() => setDeleteOpen(true)}
+                disabled={
+                  !canMutate ||
+                  Boolean(missingOccurrenceSelectionKey) ||
+                  reminderDraftState.saving
+                }
+                onClick={() => requestAction(() => setDeleteOpen(true))}
                 sx={{ mr: 'auto' }}
               >
                 {deleteLabel}
@@ -733,14 +775,15 @@ export function CalendarEventDetailsDialog({
               {/* The safe actions wrap together on narrow panels. */}
               <Stack direction="row" ml="auto" spacing={1}>
                 <Button
-                  onClick={onClose}
+                  disabled={reminderDraftState.saving}
+                  onClick={() => requestAction(onClose)}
                   variant={canEdit ? 'text' : 'contained'}
                 >
                   {t('calendarEvents.details.close', 'Close')}
                 </Button>
                 <Button
-                  disabled={!canEdit}
-                  onClick={() => setEditing(true)}
+                  disabled={!canEdit || reminderDraftState.saving}
+                  onClick={() => requestAction(() => setEditing(true))}
                   variant={canEdit ? 'contained' : 'text'}
                 >
                   {t('calendarEvents.details.edit', 'Edit')}
@@ -749,6 +792,42 @@ export function CalendarEventDetailsDialog({
             </DialogActions>
           </>
         )}
+      </Dialog>
+
+      <Dialog
+        open={Boolean(pendingAction)}
+        onClose={() => setPendingAction(undefined)}
+        aria-labelledby="discard-reminder-title"
+      >
+        <DialogTitle id="discard-reminder-title">
+          {t(
+            'calendarEvents.roomReminder.discardTitle',
+            'Discard notification changes?',
+          )}
+        </DialogTitle>
+        <DialogContent>
+          {t(
+            'calendarEvents.roomReminder.discardDescription',
+            'Your room notification changes have not been saved.',
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingAction(undefined)}>
+            {t('calendarEvents.roomReminder.keepEditing', 'Keep editing')}
+          </Button>
+          <Button
+            color="error"
+            onClick={() => {
+              discardReminderDrafts.current();
+              setReminderDraftState({ dirty: false, saving: false });
+              const action = pendingAction;
+              setPendingAction(undefined);
+              action?.();
+            }}
+          >
+            {t('calendarEvents.roomReminder.discard', 'Discard changes')}
+          </Button>
+        </DialogActions>
       </Dialog>
 
       {currentEvent && (
