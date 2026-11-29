@@ -46,8 +46,9 @@ vi.mock('./CalendarToolbar/CalendarToolbarSearch', () => ({
   CalendarToolbarSearch: () => null,
 }));
 vi.mock('./CalendarCreateDialog', () => ({ CalendarCreateDialog: () => null }));
+const editorDialog = vi.hoisted(() => vi.fn(() => null));
 vi.mock('./CalendarEventEditorDialog', () => ({
-  CalendarEventEditorDialog: () => null,
+  CalendarEventEditorDialog: editorDialog,
 }));
 vi.mock('./CalendarRenameDialog', () => ({ CalendarRenameDialog: () => null }));
 
@@ -730,6 +731,10 @@ describe('<CalendarToolbar />', () => {
       expect(
         screen.getByRole('button', { name: 'Create event' }),
       ).toBeEnabled(),
+    );
+    expect(editorDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ preferredCalendarId: 'room-target' }),
+      expect.anything(),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Calendar options' }));
 

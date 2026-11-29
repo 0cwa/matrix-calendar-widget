@@ -848,6 +848,88 @@ describe('<CalendarEventEditorDialog />', () => {
     );
   });
 
+  it('creates events in the preferred writable room calendar by default', async () => {
+    const personal = { id: 'personal', name: 'Personal calendar' };
+    const repository = new InMemoryCalendarRepository({
+      calendars: [personal, calendar],
+      idFactory: () => 'created',
+    });
+    const createEvent = vi.spyOn(repository, 'createEvent');
+
+    render(
+      <CalendarEventEditorDialog
+        calendars={[personal, calendar]}
+        onClose={vi.fn()}
+        open
+        preferredCalendarId="team"
+        uidFactory={() => 'created@example.test'}
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+
+    expect(
+      await screen.findByRole('combobox', { name: 'Calendar' }),
+    ).toHaveValue('team');
+    await userEvent.type(
+      screen.getByRole('textbox', { name: /Title/i }),
+      'Room event',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Create event' }));
+    await waitFor(() =>
+      expect(createEvent).toHaveBeenCalledWith(
+        'team',
+        expect.objectContaining({ title: 'Room event' }),
+      ),
+    );
+  });
+
+  it.each([
+    ['missing', 'missing', false],
+    ['read-only', 'team', true],
+  ])(
+    'falls back to the first writable calendar when the preference is %s',
+    async (_label, preferredCalendarId, readOnly) => {
+      const personal = { id: 'personal', name: 'Personal calendar' };
+      const room = { ...calendar, readOnly };
+      const repository = new InMemoryCalendarRepository({
+        calendars: [personal, room],
+      });
+      render(
+        <CalendarEventEditorDialog
+          calendars={[personal, room]}
+          onClose={vi.fn()}
+          open
+          preferredCalendarId={preferredCalendarId}
+        />,
+        { wrapper: createWrapper(repository) },
+      );
+      expect(
+        await screen.findByRole('combobox', { name: 'Calendar' }),
+      ).toHaveValue('personal');
+    },
+  );
+
+  it('keeps the event calendar when editing despite a different preference', async () => {
+    const personal = { id: 'personal', name: 'Personal calendar' };
+    const repository = new InMemoryCalendarRepository({
+      calendars: [personal, calendar],
+      events: [event],
+    });
+    render(
+      <CalendarEventEditorDialog
+        calendars={[personal, calendar]}
+        event={event}
+        onClose={vi.fn()}
+        open
+        preferredCalendarId="personal"
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+    expect(
+      await screen.findByRole('combobox', { name: 'Calendar' }),
+    ).toHaveValue('team');
+  });
+
   it('keeps create enabled and saves the representable default during a DST fold', async () => {
     const repository = new InMemoryCalendarRepository({
       calendars: [calendar],
