@@ -19,6 +19,7 @@ import type {
   CalendarEventTiming,
   CalendarId,
 } from '@matrix-calendar-widget/calendar';
+import { useEffect } from 'react';
 import { CalendarRoomReminderPicker } from './CalendarRoomReminderPicker';
 import { useRoomReminderSettings } from './useRoomReminderSettings';
 
@@ -35,6 +36,11 @@ type CalendarRoomReminderControlProps = {
   refreshToken: number;
   canManageReminders: boolean;
   onEditCalendarReminder: () => void;
+  onDraftStateChange?: (
+    dirty: boolean,
+    saving: boolean,
+    discard: () => void,
+  ) => void;
 };
 
 export function CalendarRoomReminderControl({
@@ -50,6 +56,7 @@ export function CalendarRoomReminderControl({
   refreshToken,
   canManageReminders,
   onEditCalendarReminder,
+  onDraftStateChange,
 }: CalendarRoomReminderControlProps) {
   const settings = useRoomReminderSettings({
     calendarId,
@@ -63,6 +70,18 @@ export function CalendarRoomReminderControl({
     refreshToken,
     canManageReminders,
   });
+  useEffect(() => {
+    onDraftStateChange?.(
+      settings.hasUnsavedDrafts,
+      Boolean(settings.savingKey),
+      settings.discardDrafts,
+    );
+  }, [
+    onDraftStateChange,
+    settings.hasUnsavedDrafts,
+    settings.savingKey,
+    settings.discardDrafts,
+  ]);
   if (!canManageReminders || !settings.reminderRepository) return null;
   return (
     <CalendarRoomReminderPicker
