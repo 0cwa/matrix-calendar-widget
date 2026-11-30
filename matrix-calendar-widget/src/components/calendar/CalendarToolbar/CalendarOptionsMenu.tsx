@@ -167,7 +167,7 @@ export function CalendarOptionsMenu({
           <Stack
             id={notesId}
             spacing={0.75}
-            sx={{ color: 'text.secondary', maxWidth: 320, px: 2, py: 1.25 }}
+            sx={{ color: 'text.primary', maxWidth: 320, px: 2, py: 1.25 }}
           >
             {notes.map((note) => (
               <Typography
