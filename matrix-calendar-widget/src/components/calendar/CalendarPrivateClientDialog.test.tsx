@@ -17,6 +17,7 @@
 import {
   Calendar,
   CalendarRepository,
+  CalendarRepositoryError,
   InMemoryCalendarRepository,
 } from '@matrix-calendar-widget/calendar';
 import {
@@ -103,6 +104,53 @@ function contextualDialog(
 }
 
 describe('<CalendarPrivateClientDialog />', () => {
+  it.each(['load', 'create', 'revoke'] as const)(
+    'does not offer retry after permission is denied during %s',
+    async (operation) => {
+      const denied = new CalendarRepositoryError('permission-denied', 'denied');
+      const client = activeClient(`mcwpc~${'a'.repeat(48)}`, 'personal-one');
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({ calendars }),
+        {
+          listPrivateCalendarClients:
+            operation === 'load'
+              ? vi.fn().mockRejectedValue(denied)
+              : vi
+                  .fn()
+                  .mockResolvedValue(operation === 'revoke' ? [client] : []),
+          createPrivateCalendarClient: vi.fn().mockRejectedValue(denied),
+          revokePrivateCalendarClient: vi.fn().mockRejectedValue(denied),
+        },
+      );
+      render(<ControlledDialog />, { wrapper: createWrapper(repository) });
+      if (operation === 'create') {
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Create app access' }),
+        );
+      } else if (operation === 'revoke') {
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Revoke', exact: true }),
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }));
+      }
+      expect(
+        await screen.findByText(
+          'Calendar app access could not be verified for this calendar.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Try again' }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Create app access' }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen
+          .queryByRole('button', { name: 'Revoke access' })
+          ?.hasAttribute('disabled') ?? true,
+      ).toBe(true);
+    },
+  );
   it('summarizes the sole calendar instead of presenting a redundant selector', async () => {
     const repository = Object.assign(
       new InMemoryCalendarRepository({ calendars: [calendars[0]] }),

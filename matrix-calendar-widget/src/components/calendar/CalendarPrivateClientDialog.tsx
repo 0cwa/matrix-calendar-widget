@@ -63,7 +63,13 @@ type CalendarPrivateClientDialogProps = {
 };
 
 type PrivateClientError =
-  'capability-unavailable' | 'capacity' | 'load' | 'create' | 'revoke' | 'copy';
+  | 'capability-unavailable'
+  | 'permission-denied'
+  | 'capacity'
+  | 'load'
+  | 'create'
+  | 'revoke'
+  | 'copy';
 
 type CopiedCredentialField = 'url' | 'username' | 'password';
 
@@ -159,12 +165,7 @@ export function CalendarPrivateClientDialog({
       })
       .catch((caught: unknown) => {
         if (current && operationGeneration.current === generation) {
-          setError(
-            caught instanceof CalendarRepositoryError &&
-              caught.code === 'capability-unavailable'
-              ? 'capability-unavailable'
-              : 'load',
-          );
+          setError(privateClientError(caught, 'load'));
         }
       })
       .finally(() => {
@@ -296,11 +297,15 @@ export function CalendarPrivateClientDialog({
       await navigator.clipboard.writeText(value);
       if (operationGeneration.current !== requestGeneration) return;
       setCopiedField(field);
-      setError(undefined);
+      setError((current) =>
+        current === 'permission-denied' ? current : undefined,
+      );
     } catch {
       if (operationGeneration.current !== requestGeneration) return;
       setCopiedField(undefined);
-      setError('copy');
+      setError((current) =>
+        current === 'permission-denied' ? current : 'copy',
+      );
     }
   };
 
@@ -540,7 +545,7 @@ export function CalendarPrivateClientDialog({
                               </Button>
                               <Button
                                 color="error"
-                                disabled={busy}
+                                disabled={busy || error === 'permission-denied'}
                                 onClick={() => void revoke(client.appId)}
                                 size="small"
                                 variant="contained"
@@ -557,7 +562,7 @@ export function CalendarPrivateClientDialog({
                         client.state !== 'revoked' && (
                           <Button
                             color="error"
-                            disabled={busy}
+                            disabled={busy || error === 'permission-denied'}
                             onClick={() => {
                               setError(undefined);
                               setConfirmationAppId(client.appId);
@@ -588,6 +593,7 @@ export function CalendarPrivateClientDialog({
           error !== 'capacity' &&
           !createdClient &&
           !confirmationAppId &&
+          error !== 'permission-denied' &&
           selectedCalendar && (
             <Button
               disabled={busy}
@@ -651,10 +657,11 @@ function CredentialField({
 
 function privateClientError(
   error: unknown,
-  fallback: 'create' | 'revoke',
+  fallback: 'load' | 'create' | 'revoke',
 ): PrivateClientError {
   if (!(error instanceof CalendarRepositoryError)) return fallback;
   if (error.code === 'capability-unavailable') return 'capability-unavailable';
+  if (error.code === 'permission-denied') return 'permission-denied';
   if (error.code === 'private-client-capacity-reached') return 'capacity';
   return fallback;
 }
@@ -664,6 +671,11 @@ function privateClientErrorMessage(
   error: PrivateClientError,
 ): string {
   switch (error) {
+    case 'permission-denied':
+      return t(
+        'calendarPrivateClient.permissionUnverified',
+        'Calendar app access could not be verified for this calendar.',
+      );
     case 'capability-unavailable':
       return t(
         'calendarPrivateClient.unavailable',

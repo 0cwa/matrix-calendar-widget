@@ -419,6 +419,7 @@
     "loading": "App-Zugriffe werden geladen…",
     "oneTimeWarning": "Speichere diese App-spezifischen Angaben jetzt. Das Passwort wird nur einmal angezeigt. Speichere es im Anmeldedatenmanager deiner Kalender-App; verwende niemals dein Matrix-Passwort.",
     "password": "App-Passwort",
+    "permissionUnverified": "Der Kalender-App-Zugriff konnte für diesen Kalender nicht überprüft werden.",
     "retry": "Erneut versuchen",
     "revoke": "Widerrufen",
     "revokeConfirm": "Den am {{date}} für „{{calendar}}“ erstellten Zugriff widerrufen? Diese App erhält keine künftigen Änderungen mehr. Bereits heruntergeladene Kopien können nicht aus der App entfernt werden.",
@@ -500,13 +501,13 @@
       "title": "Kalenderbeschreibung bearbeiten"
     },
     "optionNotes": {
-      "cannotCreateEvents": "Du kannst hier keine Termine erstellen. Frage die Raummoderation oder die Serveradministration nach deiner Berechtigung.",
+      "cannotCreateEvents": "Du kannst hier keine Termine erstellen.",
       "loadFailed": "Die Kalender konnten nicht geladen werden. Öffne das Widget erneut, um es noch einmal zu versuchen.",
       "loading": "Kalender werden geladen…",
       "managersOnly": "Nur Personen mit Verwaltungsrechten können diese Kalender ändern oder löschen.",
       "noCalendars": "Hier ist kein Kalender verfügbar. Frage die Raummoderation oder die Serveradministration.",
-      "readOnlyRoomCalendar": "Du kannst hier keine Termine erstellen oder den Raumkalender ändern. Frage die Raummoderation oder die Serveradministration nach deinen Berechtigungen.",
-      "roomCalendar": "Der Raumkalender kann hier weder umbenannt noch farblich geändert oder gelöscht werden. Frage die Serveradministration."
+      "readOnlyRoomCalendar": "Der Raumkalender ist für dich schreibgeschützt.",
+      "roomCalendar": "Der Raumkalender kann hier weder umbenannt noch farblich geändert oder gelöscht werden."
     },
     "options": "Kalenderoptionen",
     "readOnlyCue": "Schreibgeschützt",

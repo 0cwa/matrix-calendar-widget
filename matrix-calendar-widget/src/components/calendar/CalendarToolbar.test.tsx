@@ -1077,6 +1077,9 @@ describe('<CalendarToolbar />', () => {
     expect(
       screen.getByRole('dialog', { name: 'Calendar options' }),
     ).toHaveTextContent('The room calendar can’t be renamed');
+    expect(
+      screen.getByRole('dialog', { name: 'Calendar options' }),
+    ).not.toHaveTextContent(/administrator/i);
     expect(screen.queryByRole('menuitem')).toBeNull();
   });
 
@@ -1179,5 +1182,20 @@ describe('<CalendarToolbar />', () => {
     expect(
       screen.queryByRole('button', { hidden: true, name: 'Create event' }),
     ).toBeNull();
+  });
+
+  it('describes a read-only room calendar without suggesting administrator troubleshooting', async () => {
+    renderToolbar(
+      new InMemoryCalendarRepository({
+        calendars: [
+          { id: 'room', name: 'Room', readOnly: true, operatorManaged: true },
+        ],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Calendar options' }));
+    const note = await screen.findByText(
+      'The room calendar is read-only for you.',
+    );
+    expect(note).toBeInTheDocument();
   });
 });

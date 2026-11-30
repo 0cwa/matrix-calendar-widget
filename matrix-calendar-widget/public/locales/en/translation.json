@@ -419,6 +419,7 @@
     "loading": "Loading app access…",
     "oneTimeWarning": "Save these app-specific details now. The password is shown only once. Store it in your calendar app’s credential manager; never use your Matrix password.",
     "password": "App password",
+    "permissionUnverified": "Calendar app access could not be verified for this calendar.",
     "retry": "Try again",
     "revoke": "Revoke",
     "revokeConfirm": "Revoke access created {{date}} for “{{calendar}}”? This app will stop receiving future changes. Copies already downloaded to the app cannot be removed.",
@@ -500,13 +501,13 @@
       "title": "Edit calendar description"
     },
     "optionNotes": {
-      "cannotCreateEvents": "You can’t create events here. Ask a room moderator or your server administrator about your permission.",
+      "cannotCreateEvents": "You can’t create events here.",
       "loadFailed": "Calendars could not be loaded. Reopen the widget to try again.",
       "loading": "Loading calendars…",
       "managersOnly": "Only calendar managers can change or delete these calendars.",
       "noCalendars": "No calendar is available here. Ask a room moderator or your server administrator.",
-      "readOnlyRoomCalendar": "You can’t create events or change the room calendar here. Ask a room moderator or your server administrator about your permissions.",
-      "roomCalendar": "The room calendar can’t be renamed, restyled or deleted here. Ask your server administrator."
+      "readOnlyRoomCalendar": "The room calendar is read-only for you.",
+      "roomCalendar": "The room calendar can’t be renamed, restyled or deleted here."
     },
     "options": "Calendar options",
     "readOnlyCue": "Read-only",
