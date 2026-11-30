@@ -656,7 +656,7 @@ class SyntheticRoomCalendarRepository
     return super.createEvent(calendarId, input);
   }
 
-  async listCalendarsWithAvailability() {
+  async listCalendarsWithAvailability(): Promise<CalendarListWithAvailability> {
     this.calendarListCalls += 1;
     if (
       this.calendarListCalls > 1 &&
