@@ -19,11 +19,14 @@ import {
   CalendarEvent,
   InMemoryCalendarRepository,
 } from '@matrix-calendar-widget/calendar';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PropsWithChildren } from 'react';
 import { vi } from 'vitest';
-import { CalendarRepositoryProvider } from '../../calendar';
+import {
+  CalendarRepositoryProvider,
+  useInvalidateCalendarRepository,
+} from '../../calendar';
 import { CalendarEventsSurface } from './CalendarEventsSurface';
 
 const calendars: Calendar[] = [
@@ -77,6 +80,76 @@ function createWrapper(repository: InMemoryCalendarRepository) {
 }
 
 describe('<CalendarEventsSurface />', () => {
+  it.each(['access-denied', 'unknown'] as const)(
+    'clears previously visible room data and closes its dialog on %s',
+    async (availability) => {
+      let denied = false;
+      const listCalendarsWithAvailability = vi.fn(async () => ({
+        calendars: denied ? [] : [calendars[0]],
+        partialAvailability: false,
+        canManageCalendarCollections: false,
+        roomAvailability: denied ? availability : ('ready' as const),
+      }));
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({
+          calendars: [calendars[0]],
+          events: [events[0]],
+        }),
+        {
+          getRoomCalendarCapabilities: vi.fn().mockResolvedValue(undefined),
+          listCalendarsWithAvailability,
+          listEventsWithAvailability: vi.fn(async (ids: string[]) => ({
+            events: ids.includes('team') ? [events[0]] : [],
+            diagnostics: [],
+            partialAvailability: false,
+          })),
+        },
+      );
+      let refresh = () => {};
+      function Refresh() {
+        refresh = useInvalidateCalendarRepository();
+        return null;
+      }
+      render(
+        <CalendarRepositoryProvider repository={repository}>
+          <Refresh />
+          <CalendarEventsSurface
+            filters={{
+              startDate: '2026-09-25T00:00:00Z',
+              endDate: '2026-09-25T23:59:59Z',
+            }}
+            onShowMore={() => undefined}
+            view="list"
+          />
+        </CalendarRepositoryProvider>,
+      );
+
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Team planning/ }),
+      );
+      expect(
+        screen.getByRole('dialog', { name: 'Team planning' }),
+      ).toBeInTheDocument();
+      denied = true;
+      act(() => refresh());
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'We couldn’t verify your access',
+      );
+      expect(screen.queryByText('Team calendar')).not.toBeInTheDocument();
+      expect(screen.queryByText('Team planning')).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const callsAfterDenial = listCalendarsWithAvailability.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(listCalendarsWithAvailability).toHaveBeenCalledTimes(
+        callsAfterDenial,
+      );
+
+      denied = false;
+      act(() => refresh());
+      expect(await screen.findByText('Team planning')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    },
+  );
   it('keeps a generic compatibility notice when a mixed calendar is hidden', async () => {
     const repository = new InMemoryCalendarRepository({
       calendars: [
@@ -261,6 +334,7 @@ describe('<CalendarEventsSurface />', () => {
           calendars: [],
           partialAvailability: false,
           canManageCalendarCollections: false,
+          roomAvailability: 'unconfigured',
         }),
         listEventsWithAvailability: vi.fn().mockResolvedValue({
           events: [],
@@ -283,7 +357,7 @@ describe('<CalendarEventsSurface />', () => {
     );
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'A team calendar isn’t available in this room. Ask a room moderator or calendar administrator to check setup.',
+      'This room does not have a calendar yet. Ask a room moderator or calendar administrator about setup.',
     );
   });
 

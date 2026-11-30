@@ -32,6 +32,7 @@ import {
 } from './CalendarRepositoryProvider';
 import {
   isCalendarTargetAvailabilityRepository,
+  type CalendarListWithAvailability,
   type CalendarRoomCapabilities,
 } from './CalendarTargetAvailabilityRepository';
 
@@ -54,6 +55,7 @@ export type CalendarListQueryState = CalendarQueryState<Calendar[]> & {
   partialAvailability: boolean;
   canManageCalendarCollections: boolean;
   roomCapabilities?: CalendarRoomCapabilities;
+  roomAvailability?: CalendarListWithAvailability['roomAvailability'];
 };
 
 export type CalendarEventsQueryState = CalendarQueryState<CalendarEvent[]> & {
@@ -80,12 +82,30 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
   useEffect(() => {
     let ignore = false;
 
-    setState((current) => ({ ...current, loading: true, error: undefined }));
+    setState({
+      data: [],
+      loading: true,
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+    });
 
     async function loadCalendars() {
       try {
         const result = isCalendarTargetAvailabilityRepository(repository)
-          ? await repository.listCalendarsWithAvailability()
+          ? await repository.listCalendarsWithAvailability((result) => {
+              if (!ignore) {
+                setState({
+                  data: result.calendars,
+                  loading: false,
+                  partialAvailability: result.partialAvailability,
+                  canManageCalendarCollections:
+                    result.canManageCalendarCollections,
+                  roomCapabilities: result.roomCapabilities,
+                  roomAvailability: result.roomAvailability,
+                  source: repository,
+                });
+              }
+            })
           : {
               calendars: await repository.listCalendars(),
               partialAvailability: false,
@@ -98,6 +118,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
             partialAvailability: result.partialAvailability,
             canManageCalendarCollections: result.canManageCalendarCollections,
             roomCapabilities: result.roomCapabilities,
+            roomAvailability: result.roomAvailability,
             source: repository,
           });
         }
@@ -162,7 +183,12 @@ export function useCalendarEvents(
       ]),
     };
 
-    setState((current) => ({ ...current, loading: true, error: undefined }));
+    setState({
+      data: [],
+      diagnostics: [],
+      loading: true,
+      partialAvailability: false,
+    });
 
     async function loadEvents() {
       try {

@@ -55,7 +55,10 @@ import type {
   CalendarRoomCapabilities,
   CalendarTargetAvailabilityRepository,
 } from './CalendarTargetAvailabilityRepository';
-import { GatewayCalendarTransport } from './GatewayCalendarTransport';
+import {
+  GatewayCalendarTransport,
+  RoomCalendarBindingMissingError,
+} from './GatewayCalendarTransport';
 import { isRecord, isSafeMatrixRoomId } from './gatewayParserUtils';
 import {
   invalidPrivateCalendarClients,
@@ -139,34 +142,42 @@ export class GatewayCalendarRepository
     return (await this.listCalendarsWithAvailability()).calendars;
   }
 
-  async listCalendarsWithAvailability(): Promise<CalendarListWithAvailability> {
-    const [personalResult, capabilitiesResult] = await Promise.allSettled([
-      this.transport.requestJson<Calendar[]>(
-        this.transport.url('/v1/calendar/calendars', {
-          roomId: this.options.roomId,
-          target: 'personal',
-        }),
-      ),
+  async listCalendarsWithAvailability(
+    onRoomReady?: (result: CalendarListWithAvailability) => void,
+  ): Promise<CalendarListWithAvailability> {
+    const personalPromise = this.transport.requestJson<Calendar[]>(
+      this.transport.url('/v1/calendar/calendars', {
+        roomId: this.options.roomId,
+        target: 'personal',
+      }),
+    );
+    // Attach a rejection handler immediately while room context is loading.
+    const personalSettled = Promise.allSettled([personalPromise]);
+    const capabilitiesResult = await Promise.allSettled([
       this.loadRawRoomCalendarCapabilities(),
-    ]);
+    ]).then(([result]) => result);
     const calendars: Calendar[] = [];
     let partialAvailability = false;
     let canManageCalendarCollections = false;
     let roomCapabilities: CalendarRoomCapabilities | undefined;
-
-    if (personalResult.status === 'fulfilled') {
-      canManageCalendarCollections = true;
-      calendars.push(
-        ...personalResult.value.map((calendar) =>
-          this.rememberCalendar('personal', calendar),
-        ),
-      );
-    } else {
-      partialAvailability = true;
-    }
+    let roomAvailability: CalendarListWithAvailability['roomAvailability'] =
+      'unavailable';
 
     if (capabilitiesResult.status === 'rejected') {
-      partialAvailability = true;
+      const error = capabilitiesResult.reason;
+      if (error instanceof RoomCalendarBindingMissingError) {
+        roomAvailability = 'unconfigured';
+      } else if (
+        error instanceof CalendarRepositoryError &&
+        error.message === 'Calendar gateway request failed with status 404'
+      ) {
+        roomAvailability = 'unknown';
+      } else if (
+        error instanceof CalendarRepositoryError &&
+        error.message === 'Calendar gateway request failed with status 403'
+      ) {
+        roomAvailability = 'access-denied';
+      }
     } else if (capabilitiesResult.value) {
       const capabilities = capabilitiesResult.value;
       if (capabilities.canReadEvents) {
@@ -187,6 +198,7 @@ export class GatewayCalendarRepository
             );
           }
           roomCapabilities = capabilities;
+          roomAvailability = 'ready';
           calendars.push(
             ...roomCalendars.map((calendar) =>
               this.rememberCalendar('room', {
@@ -196,17 +208,57 @@ export class GatewayCalendarRepository
             ),
           );
         } catch {
-          partialAvailability = true;
+          roomAvailability = 'unavailable';
         }
       } else {
+        roomAvailability = 'disabled';
         roomCapabilities = capabilities;
       }
+    }
+
+    if (calendars.length > 0 && onRoomReady) {
+      onRoomReady({
+        calendars: [...calendars],
+        partialAvailability,
+        canManageCalendarCollections: false,
+        roomAvailability,
+        roomCapabilities: roomCapabilities
+          ? this.toPublicRoomCapabilities(roomCapabilities)
+          : undefined,
+      });
+    }
+
+    const [personalResult] = await personalSettled;
+    if (personalResult.status === 'fulfilled') {
+      canManageCalendarCollections = true;
+      calendars.unshift(
+        ...personalResult.value.map((calendar) =>
+          this.rememberCalendar('personal', calendar),
+        ),
+      );
+    } else if (!(
+      calendars.length > 0 &&
+      personalResult.reason instanceof CalendarRepositoryError &&
+      (personalResult.reason.code === 'authentication-required' ||
+        personalResult.reason.message ===
+          'Calendar gateway request failed with status 403')
+    )) {
+      partialAvailability = true;
     }
 
     const hasRoomCalendar = calendars.some(
       (calendar) => this.calendarReferences.get(calendar.id)?.target === 'room',
     );
-    if (personalResult.status === 'rejected' && !hasRoomCalendar) {
+    if (
+      personalResult.status === 'rejected' &&
+      !hasRoomCalendar &&
+      !(
+        roomAvailability === 'access-denied' &&
+        personalResult.reason instanceof CalendarRepositoryError &&
+        personalResult.reason.message ===
+          'Calendar gateway request failed with status 403'
+      )
+    ) {
       throw personalResult.reason;
     }
 
@@ -214,6 +266,7 @@ export class GatewayCalendarRepository
       calendars,
       partialAvailability,
       canManageCalendarCollections,
+      roomAvailability,
       roomCapabilities: roomCapabilities
         ? this.toPublicRoomCapabilities(roomCapabilities)
         : undefined,
@@ -1002,9 +1055,7 @@ function validateRoomCapabilities(
     !('canReadEvents' in value) ||
     typeof value.canReadEvents !== 'boolean' ||
     !('canWriteEvents' in value) ||
-    typeof value.canWriteEvents !== 'boolean' ||
-    !('canManageReminders' in value) ||
-    typeof value.canManageReminders !== 'boolean'
+    typeof value.canWriteEvents !== 'boolean'
   ) {
     throw new CalendarRepositoryError(
       'request-failed',
@@ -1016,7 +1067,8 @@ function validateRoomCapabilities(
     calendarId: value.calendarId,
     canReadEvents: value.canReadEvents,
     canWriteEvents: value.canWriteEvents,
-    canManageReminders: value.canManageReminders,
+    canManageReminders:
+      'canManageReminders' in value && value.canManageReminders === true,
   };
 }
 
