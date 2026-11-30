@@ -60,6 +60,8 @@ import {
 } from '../service/RoomCalendarCalDavAccess';
 import { RoomCalendarEventAuditService } from '../service/RoomCalendarEventAuditService';
 import { RoomCalendarEventOperations } from '../service/RoomCalendarEventOperations';
+import { PrivateCalendarClientService } from '../service/private-client/PrivateCalendarClientService';
+import { PublicCalendarFeedService } from '../service/public-feed/PublicCalendarFeedService';
 import { CalendarGatewayController } from './CalendarGatewayController';
 
 describe('CalendarGatewayController', () => {
@@ -196,12 +198,16 @@ describe('CalendarGatewayController', () => {
     roomEventOperations: RoomCalendarEventOperations = new RoomCalendarEventOperations(),
     roomEventAuditService?: RoomCalendarEventAuditService,
     bindingRegistry: RoomCalendarBindingRegistry = bindingRegistryFor(config),
+    publicFeed?: PublicCalendarFeedService,
+    privateClient?: PrivateCalendarClientService,
   ): CalendarGatewayController {
     return new CalendarGatewayController(
       new GatewayContextService(
         config,
         authorizationFactory,
         new GatewayAccessService(config, authorizationFactory, bindingRegistry),
+        publicFeed,
+        privateClient,
       ),
       new GatewayEventService(
         config,
@@ -218,6 +224,8 @@ describe('CalendarGatewayController', () => {
         credentialProviderFactory,
         roomAccess,
         new GatewayAccessService(config, authorizationFactory, bindingRegistry),
+        publicFeed,
+        privateClient,
       ),
     );
   }
@@ -254,6 +262,232 @@ describe('CalendarGatewayController', () => {
       forRequest,
     };
   }
+
+  it.each([
+    [true, false],
+    [false, true],
+    [true, true],
+    [false, false],
+  ])(
+    'returns independent management hints (%s, %s) without DAV access',
+    async (publicAllowed, privateAllowed) => {
+      isAllowed.mockResolvedValue(true);
+      const publicCheck = jest.fn().mockResolvedValue(publicAllowed);
+      const privateCheck = jest.fn().mockResolvedValue(privateAllowed);
+      const forRequest = jest.fn();
+      const enabledConfig = {
+        ...appConfig,
+        room_calendar_access_enabled: true,
+        room_calendar_event_writes_enabled: true,
+        public_calendar_feed_enabled: true,
+        private_calendar_clients_enabled: true,
+      };
+      const controller = createController(
+        enabledConfig,
+        roomCalendarCalDavAccess,
+        {
+          forRequest,
+        } as unknown as MatrixOpenIdCalDavCredentialProviderFactory,
+        undefined,
+        undefined,
+        bindingRegistryFor(enabledConfig),
+        {
+          canManageTarget: publicCheck,
+        } as unknown as PublicCalendarFeedService,
+        {
+          canManageTarget: privateCheck,
+        } as unknown as PrivateCalendarClientService,
+      );
+      const context = await controller.getContext(userContext, roomId);
+      expect(context.roomCalendar).toMatchObject({
+        canManagePublicFeed: publicAllowed,
+        canManagePrivateClients: privateAllowed,
+      });
+      const target = { target: 'room', roomId, calendarId: 'team-calendar' };
+      expect(publicCheck).toHaveBeenCalledWith(
+        userContext,
+        undefined,
+        target,
+        true,
+      );
+      expect(privateCheck).toHaveBeenCalledWith(
+        userContext,
+        undefined,
+        target,
+        true,
+      );
+      await controller.listCalendars(
+        userContext,
+        openIdCredential,
+        roomId,
+        'room',
+      );
+      expect(forRequest).not.toHaveBeenCalled();
+      expect(forAuthorizedTarget).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [true, false, true, true, true, false],
+    [false, true, true, true, false, true],
+    [true, true, true, true, true, true],
+    [false, false, true, true, false, false],
+    [true, true, true, false, true, false],
+    [true, true, false, true, false, false],
+  ])(
+    'applies management and room gates (%s, %s, %s, %s)',
+    async (
+      publicEnabled,
+      privateEnabled,
+      readEnabled,
+      writeEnabled,
+      publicExpected,
+      privateExpected,
+    ) => {
+      isAllowed.mockResolvedValue(true);
+      canManageCalendars.mockResolvedValue(true);
+      const config = {
+        ...appConfig,
+        room_calendar_access_enabled: readEnabled,
+        room_calendar_event_writes_enabled: writeEnabled,
+        public_calendar_feed_enabled: publicEnabled,
+        public_calendar_feed_origin: 'https://calendar.example.test',
+        public_calendar_feed_signing_key: Buffer.alloc(32),
+        private_calendar_clients_enabled: privateEnabled,
+        private_calendar_client_epoch_key: Buffer.alloc(32),
+        private_calendar_client_callback_key: Buffer.alloc(32),
+        private_calendar_client_database_url: 'postgres://configured',
+        private_calendar_client_origin: 'https://calendar.example.test',
+      } as IAppConfiguration;
+      const forRequest = jest.fn();
+      const credentials = {
+        forRequest,
+      } as unknown as MatrixOpenIdCalDavCredentialProviderFactory;
+      const publicFeed = new PublicCalendarFeedService(
+        config,
+        authorizationFactory,
+        credentials,
+        roomCalendarCalDavAccess,
+        globalThis.fetch,
+      );
+      const privateClient = new PrivateCalendarClientService(
+        config,
+        authorizationFactory,
+        credentials,
+        roomCalendarCalDavAccess,
+        { enabled: true } as ConstructorParameters<
+          typeof PrivateCalendarClientService
+        >[4],
+        globalThis.fetch,
+      );
+      const controller = createController(
+        config,
+        roomCalendarCalDavAccess,
+        credentials,
+        undefined,
+        undefined,
+        bindingRegistryFor(config),
+        publicFeed,
+        privateClient,
+      );
+      const federatedUser = { ...userContext, userId: '@alice:remote.test' };
+      const context = await controller.getContext(federatedUser, roomId);
+      expect(context.roomCalendar).toMatchObject({
+        canManagePublicFeed: publicExpected,
+        canManagePrivateClients: privateExpected,
+      });
+      expect(forRoom).toHaveBeenCalledWith(federatedUser.userId, roomId, true);
+      expect(forRequest).not.toHaveBeenCalled();
+      expect(forAuthorizedTarget).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    'lists personal calendars without a room binding with independent real policy hints (%s, %s)',
+    async (publicEnabled, privateEnabled) => {
+      // Matrix authorization decisions are mocked; the gateway and policy services are real.
+      isAllowed.mockResolvedValue(true);
+      const config = {
+        ...appConfig,
+        room_calendar_bindings: [],
+        public_calendar_feed_enabled: publicEnabled,
+        public_calendar_feed_origin: 'https://calendar.example.test',
+        public_calendar_feed_signing_key: Buffer.alloc(32),
+        private_calendar_clients_enabled: privateEnabled,
+        private_calendar_client_epoch_key: Buffer.alloc(32),
+        private_calendar_client_callback_key: Buffer.alloc(32),
+        private_calendar_client_database_url: 'postgres://configured',
+        private_calendar_client_origin: 'https://calendar.example.test',
+      } as IAppConfiguration;
+      const credentials = new MatrixOpenIdCalDavCredentialProviderFactory();
+      const proof = jest.spyOn(credentials, 'forRequest');
+      const publicFeed = new PublicCalendarFeedService(
+        config,
+        authorizationFactory,
+        credentials,
+        roomCalendarCalDavAccess,
+        globalThis.fetch,
+      );
+      const privateClient = new PrivateCalendarClientService(
+        config,
+        authorizationFactory,
+        credentials,
+        roomCalendarCalDavAccess,
+        { enabled: true } as ConstructorParameters<
+          typeof PrivateCalendarClientService
+        >[4],
+        globalThis.fetch,
+      );
+      const controller = createController(
+        config,
+        roomCalendarCalDavAccess,
+        credentials,
+        undefined,
+        undefined,
+        bindingRegistryFor(config),
+        publicFeed,
+        privateClient,
+      );
+      fetch.mockResponses(
+        [principalResponse('/principals/alice/'), { status: 207 }],
+        [homeResponse('/alice/'), { status: 207 }],
+        [calendarCollectionResponse(['VEVENT']), { status: 207 }],
+      );
+      await expect(
+        controller.listCalendars(
+          userContext,
+          openIdCredential,
+          roomId,
+          'personal',
+        ),
+      ).resolves.toMatchObject([
+        {
+          id: 'https://radicale.example.test/alice/team/',
+          canManagePublicFeed: publicEnabled,
+          canManagePrivateClients: privateEnabled,
+        },
+      ]);
+      expect(isAllowed).toHaveBeenCalledWith({ action: 'list-calendars' });
+      expect(proof).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(
+        fetch.mock.calls.every(([, init]) => init?.method === 'PROPFIND'),
+      ).toBe(true);
+      expect(forAuthorizedTarget).not.toHaveBeenCalled();
+      await expect(
+        controller.getContext(userContext, roomId),
+      ).rejects.toMatchObject({
+        response: { code: 'room-calendar-binding-missing' },
+      });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(proof).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('returns the server-validated Matrix user identity without room context', async () => {
     const controller = createController();
@@ -297,14 +531,19 @@ describe('CalendarGatewayController', () => {
       action: 'create-event',
       calendarId: 'team-calendar',
     });
-    expect(canManageCalendars).toHaveBeenCalledWith(userContext.userId, roomId);
+    expect(isAllowed).toHaveBeenCalledWith({
+      action: 'manage-calendar',
+      calendarId: 'team-calendar',
+    });
     expect(forRequest).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('fails closed when the actor lacks event-write or reminder-management power', async () => {
     isAllowed.mockImplementation(
-      async (request) => request.action !== 'create-event',
+      async (request) =>
+        request.action !== 'create-event' &&
+        request.action !== 'manage-calendar',
     );
     canManageCalendars.mockResolvedValue(false);
     const config = {

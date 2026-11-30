@@ -57,6 +57,7 @@ describe('GatewayCalendarTransport', () => {
 
   it.each([
     [401, 'authentication-required'],
+    [403, 'permission-denied'],
     [409, 'event-conflict'],
     [503, 'request-failed'],
   ] as const)(

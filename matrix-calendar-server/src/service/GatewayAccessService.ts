@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
-import { CalendarAuthorizationRequest } from '@matrix-calendar-widget/calendar';
+import {
+  CalendarAuthorization,
+  CalendarAuthorizationRequest,
+} from '@matrix-calendar-widget/calendar';
 import {
   BadRequestException,
   ForbiddenException,
@@ -46,12 +49,12 @@ export class GatewayAccessService {
     roomId: string | undefined,
     requestedCalendarId: string | undefined,
     request: CalendarAuthorizationRequest,
+    requestAuthorization?: CalendarAuthorization,
   ): Promise<RoomCalendarTarget> {
     const requiredRoomId = this.requireQuery(roomId, 'roomId');
-    const authorization = this.authorizationFactory.forRoom(
-      userContext.userId,
-      requiredRoomId,
-    );
+    const authorization =
+      requestAuthorization ??
+      this.authorizationFactory.forRoom(userContext.userId, requiredRoomId);
 
     if (!(await authorization.isAllowed(request))) {
       throw new ForbiddenException(

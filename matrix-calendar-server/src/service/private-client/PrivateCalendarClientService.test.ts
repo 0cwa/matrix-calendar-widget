@@ -1,3 +1,4 @@
+import { PrivateCalendarClientController } from '../../controller/PrivateCalendarClientController';
 /*
  * Copyright 2026 Matrix Calendar Widget contributors
  *
@@ -205,6 +206,51 @@ function response(
 }
 
 describe('PrivateCalendarClientService', () => {
+  it('evaluates passive hints without resolving credentials or calling DAV', async () => {
+    const authorization = {
+      canManageCalendars: jest.fn().mockResolvedValue(true),
+    };
+    const credentials = { forRequest: jest.fn(), forPrincipal: jest.fn() };
+    const access = { forAuthorizedTarget: jest.fn() };
+    const fetch = jest.fn();
+    const service = new PrivateCalendarClientService(
+      configuration(),
+      authorization as never,
+      credentials as never,
+      access as never,
+      {} as never,
+      fetch as never,
+    );
+    const room = {
+      target: 'room' as const,
+      roomId: '!room:example.test',
+      calendarId: 'room-calendar',
+    };
+    expect(await service.canManageTarget(userContext, undefined, room)).toBe(
+      true,
+    );
+    authorization.canManageCalendars.mockResolvedValue(false);
+    expect(await service.canManageTarget(userContext, undefined, room)).toBe(
+      false,
+    );
+    expect(
+      await service.canManageTarget(userContext, undefined, {
+        target: 'personal',
+        calendarId: CALENDAR_URL,
+      }),
+    ).toBe(true);
+    expect(
+      await service.canManageTarget(userContext, undefined, {
+        target: 'personal',
+        calendarId: 'http://radicale.example.test/bob/personal/',
+      }),
+    ).toBe(false);
+    expect(credentials.forRequest).not.toHaveBeenCalled();
+    expect(credentials.forPrincipal).not.toHaveBeenCalled();
+    expect(access.forAuthorizedTarget).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('accepts Radicale 3.8 native sharing responses with text/json', async () => {
     const fetch = jest.fn(async () =>
       response({ Status: 'success' }, 'text/json; charset=utf-8'),
@@ -606,6 +652,16 @@ describe('PrivateCalendarClientService', () => {
       store,
       fetchImpl as typeof fetch,
     );
+
+    const controller = new PrivateCalendarClientController(service);
+    expect(() =>
+      controller.create(userContext, openIdCredential, {
+        target: 'room',
+        roomId: '!room-id:example.test',
+        calendarId: 'team-calendar',
+        canManagePrivateClients: true,
+      }),
+    ).toThrow();
 
     await expect(
       service.list(userContext, openIdCredential, {

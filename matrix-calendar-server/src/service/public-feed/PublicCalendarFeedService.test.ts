@@ -48,6 +48,20 @@ const MIXED_FEED = Buffer.from(
 );
 
 describe('PublicCalendarFeedService', () => {
+  it('checks room management hints without resolving credentials or calling CalDAV', async () => {
+    const fixture = createFixture();
+    const access = jest.spyOn(
+      fixture.roomCalendarCalDavAccess,
+      'forAuthorizedTarget',
+    );
+    await fixture.service.canManageTarget(OWNER, undefined, {
+      target: 'room',
+      roomId: '!room:example.test',
+      calendarId: CALENDAR_URL,
+    });
+    expect(access).not.toHaveBeenCalled();
+    expect(fixture.calls).toHaveLength(0);
+  });
   it('reports an empty native share list as unpublished and then publishes through management API', async () => {
     const fixture = createFixture({ emptyListUsesNotFound: true });
     const controller = new PublicCalendarFeedPublicationController(
@@ -240,6 +254,16 @@ describe('PublicCalendarFeedService', () => {
     expect(fixture.roomAuthorizationCalls).toBe(2);
 
     fixture.roomAuthorizationAllowed = false;
+    const controller = new PublicCalendarFeedPublicationController(
+      fixture.service,
+    );
+    expect(() =>
+      controller.publish(OWNER, undefined, {
+        ...roomTarget,
+        confirmed: true,
+        canManagePublicFeed: true,
+      }),
+    ).toThrow();
     await expect(
       fixture.service.unpublish(OWNER, undefined, roomTarget),
     ).rejects.toMatchObject({ status: 403 });

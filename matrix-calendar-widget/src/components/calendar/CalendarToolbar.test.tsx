@@ -31,6 +31,8 @@ import {
 import userEvent from '@testing-library/user-event';
 import { PropsWithChildren, useState } from 'react';
 import { CalendarRepositoryProvider } from '../../calendar';
+import type { CalendarListWithAvailability } from '../../calendar/CalendarTargetAvailabilityRepository';
+import { CalendarPublicFeedDialog } from './CalendarPublicFeedDialog';
 import { CalendarToolbar } from './CalendarToolbar';
 
 vi.mock('./CalendarNavigation', () => ({
@@ -53,7 +55,13 @@ vi.mock('./CalendarEventEditorDialog', () => ({
 vi.mock('./CalendarRenameDialog', () => ({ CalendarRenameDialog: () => null }));
 
 const calendars: Calendar[] = [
-  { id: 'writable', name: 'Writable calendar', readOnly: false },
+  {
+    id: 'writable',
+    name: 'Writable calendar',
+    readOnly: false,
+    canManagePublicFeed: true,
+    canManagePrivateClients: true,
+  },
   { id: 'unknown', name: 'Unknown calendar' },
   { id: 'read-only', name: 'Read-only calendar', readOnly: true },
 ];
@@ -127,6 +135,122 @@ function ContextSwitchingToolbar({
 }
 
 describe('<CalendarToolbar />', () => {
+  it.each(['load', 'copy', 'publish'] as const)(
+    'filters a revoked target during pending public feed %s',
+    async (operation) => {
+      const targets: Calendar[] = [
+        { id: 'revoked', name: 'Revoked', canManagePublicFeed: true },
+        { id: 'remaining', name: 'Remaining', canManagePublicFeed: true },
+      ];
+      const availability = (
+        items: Calendar[],
+      ): CalendarListWithAvailability => ({
+        calendars: items,
+        partialAvailability: false,
+        canManageCalendarCollections: true,
+      });
+      let update!: (result: CalendarListWithAvailability) => void;
+      let finish!: () => void;
+      let fail!: (error: Error) => void;
+      const pending = new Promise<void>((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      });
+      const getPublication = vi.fn((id: string) => {
+        if (id === 'revoked' && operation === 'load') {
+          return pending.then(() => ({
+            enabled: true,
+            published: true,
+            url: 'https://example.test/stale',
+          }));
+        }
+        return Promise.resolve(
+          id === 'revoked' && operation === 'copy'
+            ? {
+                enabled: true,
+                published: true,
+                url: 'https://example.test/stale',
+              }
+            : { enabled: true, published: false },
+        );
+      });
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({ calendars: targets }),
+        {
+          listCalendarsWithAvailability: vi.fn(
+            (callback?: (result: CalendarListWithAvailability) => void) => {
+              update = callback!;
+              return Promise.resolve(availability(targets));
+            },
+          ),
+          listEventsWithAvailability: vi.fn(),
+          getRoomCalendarCapabilities: vi.fn(),
+          getPublicCalendarFeedPublication: getPublication,
+          publishPublicCalendarFeed: vi.fn(() =>
+            pending.then(() => ({
+              enabled: true,
+              published: true,
+              url: 'https://example.test/stale',
+            })),
+          ),
+          unpublishPublicCalendarFeed: vi.fn(),
+        },
+      );
+      const writeText = vi
+        .spyOn(navigator.clipboard, 'writeText')
+        .mockImplementation(() => pending);
+      renderToolbar(repository);
+      await chooseCalendarOption('Public read-only subscription');
+      await waitFor(() =>
+        expect(getPublication).toHaveBeenCalledWith('revoked'),
+      );
+      if (operation === 'copy') {
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Copy URL' }),
+        );
+      } else if (operation === 'publish') {
+        fireEvent.click(
+          await screen.findByRole('checkbox', {
+            name: 'I understand that anyone with the link can read this calendar.',
+          }),
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Publish feed' }));
+      }
+      act(() =>
+        update(
+          availability([
+            { ...targets[0], canManagePublicFeed: false },
+            targets[1],
+          ]),
+        ),
+      );
+      await waitFor(() =>
+        expect(getPublication).toHaveBeenCalledWith('remaining'),
+      );
+      await act(async () => {
+        if (operation !== 'publish') finish();
+        else fail(new CalendarRepositoryError('permission-denied', '403'));
+        await pending.catch(() => undefined);
+      });
+      expect(
+        screen.queryByText(/You need calendar management permission/),
+      ).toBeNull();
+      expect(screen.queryByText('Copied')).toBeNull();
+      expect(
+        screen.queryByDisplayValue('https://example.test/stale'),
+      ).toBeNull();
+      expect(
+        screen.getByRole('button', { name: 'Publish feed' }),
+      ).toBeDisabled();
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Calendar' }));
+      expect(
+        within(await screen.findByRole('listbox')).queryByRole('option', {
+          name: 'Revoked',
+        }),
+      ).toBeNull();
+      writeText.mockRestore();
+    },
+  );
   it('loads private app access only after opening settings and explains when the server has it disabled', async () => {
     const listClients = vi
       .fn()
@@ -278,6 +402,165 @@ describe('<CalendarToolbar />', () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each(['copy', 'unpublish'] as const)(
+    'ignores pending %s feedback after target removal',
+    async (operation) => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({ calendars }),
+        {
+          getPublicCalendarFeedPublication: vi.fn().mockResolvedValue({
+            enabled: true,
+            published: true,
+            url: 'https://example.test/feed',
+          }),
+          publishPublicCalendarFeed: vi.fn(),
+          unpublishPublicCalendarFeed: vi.fn(() =>
+            pending.then(() => ({ enabled: true, published: false })),
+          ),
+        },
+      );
+      const writeText = vi
+        .spyOn(navigator.clipboard, 'writeText')
+        .mockImplementation(() => pending);
+      const { rerender } = render(
+        <CalendarPublicFeedDialog
+          calendars={[calendars[0]]}
+          open
+          onClose={vi.fn()}
+        />,
+        { wrapper: createWrapper(repository) },
+      );
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: operation === 'copy' ? 'Copy URL' : 'Unpublish',
+        }),
+      );
+      rerender(
+        <CalendarPublicFeedDialog calendars={[]} open onClose={vi.fn()} />,
+      );
+      await act(async () => {
+        finish();
+      });
+      expect(screen.queryByText('Copied')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Publish feed' })).toBeNull();
+      writeText.mockRestore();
+    },
+  );
+
+  it('ignores a pending load after the target disappears', async () => {
+    let resolveLoad!: (value: { enabled: boolean; published: boolean }) => void;
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars }),
+      {
+        getPublicCalendarFeedPublication: vi.fn(
+          () =>
+            new Promise<{ enabled: boolean; published: boolean }>((resolve) => {
+              resolveLoad = resolve;
+            }),
+        ),
+        publishPublicCalendarFeed: vi.fn(),
+        unpublishPublicCalendarFeed: vi.fn(),
+      },
+    );
+    const { rerender } = render(
+      <CalendarPublicFeedDialog
+        calendars={[calendars[0]]}
+        open
+        onClose={vi.fn()}
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+    rerender(
+      <CalendarPublicFeedDialog calendars={[]} open onClose={vi.fn()} />,
+    );
+    await act(async () => {
+      resolveLoad({ enabled: true, published: false });
+    });
+    expect(screen.queryByRole('button', { name: 'Publish feed' })).toBeNull();
+  });
+
+  it('clears denied feedback when the target disappears and preserves a same-ID rename', async () => {
+    const getPublication = vi
+      .fn()
+      .mockRejectedValue(
+        new CalendarRepositoryError('permission-denied', '403'),
+      );
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars }),
+      {
+        getPublicCalendarFeedPublication: getPublication,
+        publishPublicCalendarFeed: vi.fn(),
+        unpublishPublicCalendarFeed: vi.fn(),
+      },
+    );
+    const { rerender } = render(
+      <CalendarPublicFeedDialog
+        calendars={[calendars[0]]}
+        open
+        onClose={vi.fn()}
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+    expect(
+      await screen.findByText(/You need calendar management permission/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    rerender(
+      <CalendarPublicFeedDialog
+        calendars={[{ ...calendars[0], name: 'Renamed' }]}
+        open
+        onClose={vi.fn()}
+      />,
+    );
+    expect(getPublication).toHaveBeenCalledTimes(1);
+    rerender(
+      <CalendarPublicFeedDialog calendars={[]} open onClose={vi.fn()} />,
+    );
+    expect(
+      screen.queryByText(/You need calendar management permission/),
+    ).toBeNull();
+  });
+
+  it('preserves checked publication consent when the selected calendar is renamed', async () => {
+    const getPublication = vi
+      .fn()
+      .mockResolvedValue({ enabled: true, published: false });
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars }),
+      {
+        getPublicCalendarFeedPublication: getPublication,
+        publishPublicCalendarFeed: vi.fn(),
+        unpublishPublicCalendarFeed: vi.fn(),
+      },
+    );
+    const { rerender } = render(
+      <CalendarPublicFeedDialog
+        calendars={[calendars[0]]}
+        open
+        onClose={vi.fn()}
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+    const consent = await screen.findByRole('checkbox', {
+      name: 'I understand that anyone with the link can read this calendar.',
+    });
+    fireEvent.click(consent);
+    rerender(
+      <CalendarPublicFeedDialog
+        calendars={[{ ...calendars[0], name: 'Renamed' }]}
+        open
+        onClose={vi.fn()}
+      />,
+    );
+    expect(consent).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Publish feed' })).toBeEnabled();
+    expect(getPublication).toHaveBeenCalledTimes(1);
+  });
+
   it('requires public link consent before publishing and offers a standard subscribe URL', async () => {
     const publicUrl =
       'https://feeds.example.test/v1/public-calendar-feeds/signed-capability';
@@ -347,12 +630,18 @@ describe('<CalendarToolbar />', () => {
   it('selects the room calendar by its widget label and requires fresh consent', async () => {
     const roomCalendarId = 'matrix-calendar-target://room/element-acceptance';
     const targetCalendars: Calendar[] = [
-      { id: 'personal-calendar', name: 'Personal calendar', readOnly: false },
+      {
+        id: 'personal-calendar',
+        name: 'Personal calendar',
+        readOnly: false,
+        canManagePublicFeed: true,
+      },
       {
         id: roomCalendarId,
         name: 'Room calendar',
         readOnly: true,
         operatorManaged: true,
+        canManagePublicFeed: true,
         supportedComponents: ['VEVENT'],
       },
     ];
@@ -404,6 +693,52 @@ describe('<CalendarToolbar />', () => {
     expect(confirmation).not.toBeChecked();
     expect(screen.getByRole('button', { name: 'Publish feed' })).toBeDisabled();
     expect(publishPublication).not.toHaveBeenCalled();
+  });
+
+  it('filters public and private management targets independently', async () => {
+    const targets: Calendar[] = [
+      {
+        id: 'personal',
+        name: 'Personal',
+        canManagePublicFeed: true,
+        canManagePrivateClients: false,
+      },
+      {
+        id: 'room',
+        name: 'Room',
+        operatorManaged: true,
+        canManagePublicFeed: false,
+        canManagePrivateClients: true,
+      },
+    ];
+    const getPublication = vi
+      .fn()
+      .mockResolvedValue({ enabled: true, published: false });
+    const listClients = vi.fn().mockResolvedValue([]);
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars: targets }),
+      {
+        getPublicCalendarFeedPublication: getPublication,
+        publishPublicCalendarFeed: vi.fn(),
+        unpublishPublicCalendarFeed: vi.fn(),
+        listPrivateCalendarClients: listClients,
+        createPrivateCalendarClient: vi.fn(),
+        revokePrivateCalendarClient: vi.fn(),
+      },
+    );
+    renderToolbar(repository);
+    await chooseCalendarOption('Public read-only subscription');
+    await waitFor(() =>
+      expect(getPublication).toHaveBeenCalledWith('personal'),
+    );
+    expect(getPublication).not.toHaveBeenCalledWith('room');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    );
+    await chooseCalendarOption('Private calendar app access');
+    await waitFor(() => expect(listClients).toHaveBeenCalledWith('room'));
+    expect(listClients).not.toHaveBeenCalledWith('personal');
   });
 
   it('can unpublish without a public URL and hides native error details', async () => {
@@ -511,6 +846,7 @@ describe('<CalendarToolbar />', () => {
       id: 'mixed',
       name: 'Mixed calendar',
       readOnly: false,
+      canManagePublicFeed: true,
       supportedComponents: ['VEVENT', 'VTODO', 'VJOURNAL'],
     };
     const repository = Object.assign(

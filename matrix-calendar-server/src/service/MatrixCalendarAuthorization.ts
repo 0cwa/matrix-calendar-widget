@@ -75,11 +75,16 @@ type PowerLevelsLookup =
 export class MatrixCalendarAuthorizationFactory {
   constructor(private readonly matrixClient: MatrixClient) {}
 
-  forRoom(userId: string, roomId: string): CalendarAuthorization {
+  forRoom(
+    userId: string,
+    roomId: string,
+    cacheForContext = false,
+  ): CalendarAuthorization {
     return new MatrixRoomCalendarAuthorization(
       this.matrixClient,
       userId,
       roomId,
+      cacheForContext,
     );
   }
 
@@ -93,10 +98,13 @@ export class MatrixCalendarAuthorizationFactory {
 }
 
 class MatrixRoomCalendarAuthorization implements CalendarAuthorization {
+  private membership?: Promise<boolean>;
+  private powerLevels?: Promise<PowerLevelsLookup>;
   constructor(
     private readonly matrixClient: MatrixClient,
     private readonly userId: string,
     private readonly roomId: string,
+    private readonly cacheForContext = false,
   ) {}
 
   async isAllowed(request: CalendarAuthorizationRequest): Promise<boolean> {
@@ -126,7 +134,13 @@ class MatrixRoomCalendarAuthorization implements CalendarAuthorization {
     return this.hasCalendarManagePower();
   }
 
-  private async isJoinedMember(): Promise<boolean> {
+  private isJoinedMember(): Promise<boolean> {
+    return this.cacheForContext
+      ? (this.membership ??= this.loadJoinedMember())
+      : this.loadJoinedMember();
+  }
+
+  private async loadJoinedMember(): Promise<boolean> {
     try {
       const members = await this.matrixClient.getJoinedRoomMembers(this.roomId);
       return members.includes(this.userId);
@@ -169,7 +183,13 @@ class MatrixRoomCalendarAuthorization implements CalendarAuthorization {
     return isMatrixRoomV12Creator(this.matrixClient, this.userId, this.roomId);
   }
 
-  private async getPowerLevels(): Promise<PowerLevelsLookup> {
+  private getPowerLevels(): Promise<PowerLevelsLookup> {
+    return this.cacheForContext
+      ? (this.powerLevels ??= this.loadPowerLevels())
+      : this.loadPowerLevels();
+  }
+
+  private async loadPowerLevels(): Promise<PowerLevelsLookup> {
     try {
       return {
         kind: 'present',

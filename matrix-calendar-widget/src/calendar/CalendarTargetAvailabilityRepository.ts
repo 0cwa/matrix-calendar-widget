@@ -29,6 +29,8 @@ export type CalendarRoomCapabilities = {
   canReadEvents: boolean;
   canWriteEvents: boolean;
   canManageReminders: boolean;
+  canManagePublicFeed?: boolean;
+  canManagePrivateClients?: boolean;
 };
 
 export type CalendarListWithAvailability = {

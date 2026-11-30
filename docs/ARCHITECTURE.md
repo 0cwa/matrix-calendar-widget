@@ -65,7 +65,9 @@ Joined room members may read the calendar. Event writes use the dedicated calend
 
 For room version 12, the policy can recognize implicit creator power from the authoritative current `m.room.create` event, including its sender and `additional_creators`. It requires the exact supported room version and valid identities. Client-supplied creator claims or unknown room versions grant no implicit power. The implementation and regressions live in [`MatrixCalendarAuthorization.ts`](../matrix-calendar-server/src/service/MatrixCalendarAuthorization.ts) and its adjacent tests; the protocol reference is the [Matrix room-version 12 specification](https://spec.matrix.org/v1.19/rooms/v12/).
 
-The browser uses capabilities to present controls. The server remains the authorization boundary.
+The browser uses capabilities to present controls. The server remains the authorization boundary. Public-feed and private-client management hints are independent, advisory fields on room context and personal calendar discovery. They do not grant access: each management endpoint independently validates its feature gate, target and actor authorization. Passive capability reads do not acquire service credentials or modify CalDAV.
+
+Deploy the gateway before the widget when rolling out these additive fields. Older widgets ignore the extra fields; newer widgets must tolerate their absence from an older gateway and fail closed until the gateway is updated.
 
 ### Bindings and setup
 

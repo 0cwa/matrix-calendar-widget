@@ -443,6 +443,7 @@
     "intro": "Veröffentliche einen Link, den Kalender-Apps abonnieren können. Abonnierende können Termine lesen, aber nicht ändern. Bei einem Raumkalender braucht das Veröffentlichen die Berechtigung zur Kalenderverwaltung; frage dazu die Raummoderation oder die Serveradministration.",
     "loadFailed": "Die Einstellungen für den öffentlichen Feed konnten nicht geladen werden. Prüfe deine Verbindung und deine Berechtigung, diesen Kalender zu verwalten, und versuche es erneut.",
     "loading": "Feed-Einstellungen werden geladen…",
+    "managementDenied": "Du brauchst die Berechtigung zur Kalenderverwaltung, um diesen öffentlichen Feed zu verwalten. Frage die Raummoderation oder die Serveradministration.",
     "publicWarning": "Alle, die den Link haben, können alle Termine in diesem Kalender lesen. Der Feed ist nicht auf Mitglieder des Matrix-Raums beschränkt. Das Aufheben der Veröffentlichung blockiert zukünftige Abrufe, kann aber bereits heruntergeladene Kopien nicht zurückrufen.",
     "publish": "Feed veröffentlichen",
     "publishFailed": "Dieser Kalender konnte nicht veröffentlicht werden. Prüfe deine Berechtigungen und versuche es erneut.",

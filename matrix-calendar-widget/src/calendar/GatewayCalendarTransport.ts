@@ -194,7 +194,7 @@ export class GatewayCalendarTransport {
     }
 
     throw new CalendarRepositoryError(
-      'request-failed',
+      response.status === 403 ? 'permission-denied' : 'request-failed',
       `Calendar gateway request failed with status ${response.status}`,
     );
   }
