@@ -20,6 +20,8 @@ import { waitForDialogTransitions } from './waitForDialogTransitions';
 
 declare global {
   interface Window {
+    __syntheticCalendarRefreshPending?: boolean;
+    __finishSyntheticCalendarRefresh?: () => void;
     __syntheticEventCreateCount?: number;
     __syntheticReminderSaveAttempts?: number;
     __syntheticReminderSaveCount?: number;

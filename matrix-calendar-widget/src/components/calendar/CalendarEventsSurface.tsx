@@ -38,8 +38,10 @@ import {
   CalendarFilters,
   calendarEventKey,
   filterCalendarEvents,
+  isCalendarRoomReminderRepository,
   repositoryRangeForView,
   useCalendarEvents,
+  useCalendarRepository,
   useCalendars,
   useInvalidateCalendarRepository,
   visibleRangeForView,
@@ -77,6 +79,7 @@ export function CalendarEventsSurface({
 }) {
   const { t } = useTranslation();
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const calendarRepository = useCalendarRepository();
   const invalidate = useInvalidateCalendarRepository();
   const calendars = useCalendars();
   const calendarIds = useMemo(
@@ -162,6 +165,38 @@ export function CalendarEventsSurface({
       }
     | undefined
   >();
+  const selectedEventCalendar = selectedEvent
+    ? calendars.data.find(
+        (calendar) => calendar.id === selectedEvent.event.calendarId,
+      )
+    : undefined;
+  const selectedEventCalendarIsCurrent = Boolean(
+    selectedEvent && calendars.hasCurrentData && selectedEventCalendar,
+  );
+  const canShowRoomNotificationHandoff = Boolean(
+    selectedEvent?.openRoomReminderSettings &&
+    selectedEvent.expectedRoomId &&
+    selectedEventCalendar?.operatorManaged === true &&
+    isCalendarRoomReminderRepository(calendarRepository) &&
+    calendars.roomCapabilities?.roomId === selectedEvent.expectedRoomId &&
+    calendars.roomCapabilities.calendarId === selectedEvent.event.calendarId &&
+    calendars.roomCapabilities.canReadEvents === true &&
+    calendars.roomCapabilities.canManageReminders === true,
+  );
+  const showSelectedEventDetails = Boolean(
+    selectedEventCalendarIsCurrent &&
+    (!selectedEvent?.openRoomReminderSettings ||
+      canShowRoomNotificationHandoff),
+  );
+  useEffect(() => {
+    if (
+      selectedEvent &&
+      calendars.hasCurrentData &&
+      !showSelectedEventDetails
+    ) {
+      setSelectedEvent(undefined);
+    }
+  }, [calendars.hasCurrentData, selectedEvent, showSelectedEventDetails]);
   const selectEvent = useCallback(
     (
       event: CalendarEvent,
@@ -487,42 +522,44 @@ export function CalendarEventsSurface({
           </>
         )}
 
-        <CalendarEventDetailsDialog
-          event={selectedEvent?.event}
-          openRoomReminderSettings={selectedEvent?.openRoomReminderSettings}
-          expectedRoomId={selectedEvent?.expectedRoomId}
-          recurrenceId={selectedEvent?.recurrenceId}
-          sourceEvent={selectedEvent?.sourceEvent}
-          viewerTimezone={viewerTimezone}
-          onSourceEventChange={(sourceEvent) =>
-            setSelectedEvent((current) => {
-              if (
-                !current ||
-                current.sourceEvent.id !== sourceEvent.id ||
-                current.sourceEvent.calendarId !== sourceEvent.calendarId
-              ) {
-                return current;
-              }
+        {showSelectedEventDetails && selectedEvent && (
+          <CalendarEventDetailsDialog
+            event={selectedEvent.event}
+            openRoomReminderSettings={selectedEvent.openRoomReminderSettings}
+            expectedRoomId={selectedEvent.expectedRoomId}
+            recurrenceId={selectedEvent.recurrenceId}
+            sourceEvent={selectedEvent.sourceEvent}
+            viewerTimezone={viewerTimezone}
+            onSourceEventChange={(sourceEvent) =>
+              setSelectedEvent((current) => {
+                if (
+                  !current ||
+                  current.sourceEvent.id !== sourceEvent.id ||
+                  current.sourceEvent.calendarId !== sourceEvent.calendarId
+                ) {
+                  return current;
+                }
 
-              // Reproject from the saved resource so occurrence selections keep
-              // their original recurrence identity and projected timing.
-              const selectedEvent = current.recurrenceId
-                ? projectCalendarEventOccurrenceByRecurrenceId(
-                    sourceEvent,
-                    current.recurrenceId,
-                    viewerTimezone,
-                  )?.event
-                : sourceEvent;
+                // Reproject from the saved resource so occurrence selections keep
+                // their original recurrence identity and projected timing.
+                const selectedEvent = current.recurrenceId
+                  ? projectCalendarEventOccurrenceByRecurrenceId(
+                      sourceEvent,
+                      current.recurrenceId,
+                      viewerTimezone,
+                    )?.event
+                  : sourceEvent;
 
-              return {
-                ...current,
-                event: selectedEvent ?? current.event,
-                sourceEvent,
-              };
-            })
-          }
-          onClose={() => setSelectedEvent(undefined)}
-        />
+                return {
+                  ...current,
+                  event: selectedEvent ?? current.event,
+                  sourceEvent,
+                };
+              })
+            }
+            onClose={() => setSelectedEvent(undefined)}
+          />
+        )}
       </>
     );
   };

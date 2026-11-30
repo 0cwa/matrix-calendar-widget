@@ -681,6 +681,11 @@ class SyntheticRoomCalendarRepository
     eventId: string,
   ): Promise<CalendarRoomReminderAlarmOption[]> {
     const event = await super.getEvent(calendarId, eventId);
+    const alarmTrigger = event.alarm?.trigger;
+    const relativeTrigger =
+      alarmTrigger && !('type' in alarmTrigger)
+        ? { ...alarmTrigger, isNegative: true }
+        : undefined;
     const option = {
       ...roomAlarmOption,
       eventUid: event.uid,
@@ -688,7 +693,14 @@ class SyntheticRoomCalendarRepository
         event.uid === roomEvent.uid
           ? roomAlarmOption.alarmUid
           : `synthetic-room-alarm-${event.id}`,
-      ...(event.alarm ? { trigger: event.alarm.trigger } : {}),
+      ...(relativeTrigger ? { trigger: relativeTrigger } : {}),
+      ...(alarmTrigger && 'type' in alarmTrigger
+        ? {
+            supported: false,
+            unavailableReason: 'absolute-trigger' as const,
+            trigger: undefined,
+          }
+        : {}),
     };
     if (event.timing.type === 'all-day') {
       return [
