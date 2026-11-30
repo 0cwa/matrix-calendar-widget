@@ -349,7 +349,7 @@ export function CalendarEventDetailsDialog({
       editNote = scopes.occurrenceHasAlarm
         ? t(
             'calendarEvents.details.editSeriesReminderScope',
-            'Edit changes the entire series because it contains reminder data.',
+            'Edit changes the entire series because it contains calendar app alert data. Matrix room notifications are managed separately.',
           )
         : scopes.followingSupported
           ? t(

@@ -382,6 +382,7 @@ function CalendarFixture({
   const readiness = query.get('readiness');
   const allDayReminder = query.get('all-day') === '1';
   const multiUnitAlert = query.get('multi-alert') === '1';
+  const recurrenceAlarm = query.get('recurrence-alarm') === '1';
   const initialView: CalendarSurfaceView =
     query.get('view') === 'month' ? 'month' : 'list';
   const [view, setView] = useState<CalendarSurfaceView>(initialView);
@@ -437,6 +438,16 @@ function CalendarFixture({
         },
       };
     }
+    if (recurrenceAlarm) {
+      fixtureEvent = {
+        ...roomEvent,
+        recurrence: { rrule: 'FREQ=WEEKLY;COUNT=4' },
+        alarm: {
+          action: 'display',
+          trigger: { weeks: 0, days: 0, hours: 0, minutes: 15, seconds: 0 },
+        },
+      };
+    }
     return new SyntheticRoomCalendarRepository(
       manager,
       {
@@ -451,6 +462,7 @@ function CalendarFixture({
     monthLayoutMode,
     multiUnitAlert,
     readiness,
+    recurrenceAlarm,
     roomMode,
   ]);
   const activeRepository =
