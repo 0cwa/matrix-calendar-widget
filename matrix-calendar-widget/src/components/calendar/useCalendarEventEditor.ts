@@ -33,6 +33,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -72,6 +73,7 @@ export const WEEKDAYS: CalendarEventWeekday[] = [
 export type CalendarEventEditorProps = {
   calendars: Calendar[];
   preferredCalendarId?: string;
+  roomCalendarId?: string;
   event?: CalendarEvent;
   occurrence?: {
     recurrenceId: CalendarEventDateTime;
@@ -93,6 +95,7 @@ export type CalendarEventEditorSubmissionIntent =
 export function useCalendarEventEditor({
   calendars,
   preferredCalendarId,
+  roomCalendarId,
   event,
   onClose,
   onSaved,
@@ -123,6 +126,7 @@ export function useCalendarEventEditor({
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingRoomReminderSetup, setSavingRoomReminderSetup] = useState(false);
+  const submissionInFlight = useRef(false);
   const [error, setError] = useState<Error>();
   const [conflict, setConflict] = useState(false);
   const [missingOccurrence, setMissingOccurrence] = useState(false);
@@ -169,6 +173,12 @@ export function useCalendarEventEditor({
   const selectedCalendar =
     calendars.find((calendar) => calendar.id === values.calendarId) ??
     initialCalendar;
+  const canSaveAndConfigureRoomReminders = Boolean(
+    onSaveAndConfigureRoomReminders &&
+    roomCalendarId &&
+    values.calendarId === roomCalendarId &&
+    values.alarmEditable !== false,
+  );
   const readOnly = Boolean(selectedCalendar.readOnly);
   const chooseScope = Boolean(event && occurrence && editScope === undefined);
   const editingOccurrence = Boolean(
@@ -397,15 +407,17 @@ export function useCalendarEventEditor({
                       : undefined;
 
   const submit = async (intent: CalendarEventEditorSubmissionIntent) => {
+    if (submissionInFlight.current) return;
     setSubmitAttempted(true);
     const configureRoomRemindersAfterSave =
       intent.kind === 'save-and-configure-room-reminders' &&
-      Boolean(onSaveAndConfigureRoomReminders);
+      canSaveAndConfigureRoomReminders;
 
     if (validationError || readOnly || chooseScope || missingOccurrence) {
       return;
     }
 
+    submissionInFlight.current = true;
     setSaving(true);
     setSavingRoomReminderSetup(configureRoomRemindersAfterSave);
     setError(undefined);
@@ -422,13 +434,28 @@ export function useCalendarEventEditor({
       onClose();
     };
 
+    const submitValues =
+      configureRoomRemindersAfterSave && !event && !values.alarmEnabled
+        ? {
+            ...values,
+            alarmEnabled: true,
+            alarmMode: 'relative' as const,
+            alarmWeeks: '0',
+            alarmDays: values.timingType === 'all-day' ? '1' : '0',
+            alarmHours: '0',
+            alarmMinutes: values.timingType === 'all-day' ? '0' : '15',
+            alarmSeconds: '0',
+            alarmChanged: true,
+          }
+        : values;
+
     try {
       let saved: CalendarEvent;
 
       if (event) {
         if (editingFollowing && occurrence) {
           const timing =
-            calendarEventPatchFromForm(values).timing ??
+            calendarEventPatchFromForm(submitValues).timing ??
             occurrence.event.timing;
           saved = await updateEvent(event.calendarId, event.id, {
             recurrence: {
@@ -444,7 +471,7 @@ export function useCalendarEventEditor({
           return;
         }
         if (editingOccurrence && occurrence) {
-          const timing = calendarEventPatchFromForm(values).timing;
+          const timing = calendarEventPatchFromForm(submitValues).timing;
           if (Object.keys(occurrenceTextOperations).length > 0) {
             saved = await updateEvent(event.calendarId, event.id, {
               recurrence: {
@@ -486,11 +513,11 @@ export function useCalendarEventEditor({
         saved = await updateEvent(
           event.calendarId,
           event.id,
-          calendarEventPatchFromForm(values),
+          calendarEventPatchFromForm(submitValues),
         );
       } else {
         const input: CalendarEventInput = calendarEventInputFromForm(
-          values,
+          submitValues,
           uidFactory(),
         );
         saved = await createEvent(values.calendarId, input);
@@ -528,6 +555,7 @@ export function useCalendarEventEditor({
         );
       }
     } finally {
+      submissionInFlight.current = false;
       setSaving(false);
       setSavingRoomReminderSetup(false);
     }
@@ -663,6 +691,7 @@ export function useCalendarEventEditor({
     missingOccurrence,
     editScope,
     selectedCalendar,
+    canSaveAndConfigureRoomReminders,
     readOnly,
     chooseScope,
     editingOccurrence,

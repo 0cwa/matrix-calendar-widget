@@ -242,6 +242,27 @@ describe('GatewayCalendarRepository', () => {
     );
   });
 
+  it('refreshes the room name with one authorized room request and no personal listing', async () => {
+    const fetchMock = mockFetch(
+      jsonResponse([{ id: calendarId, name: 'Renamed' }]),
+    );
+    const repository = createRepository(fetchMock);
+    expect(await repository.refreshRoomCalendarName()).toMatchObject({
+      id: publicCalendarId('room', calendarId),
+      name: 'Renamed',
+      operatorManaged: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(new URL(url as string).searchParams.get('target')).toBe('room');
+    expect(new URL(url as string).searchParams.get('roomId')).toBe(
+      '!team:example.test',
+    );
+    expect(new Headers(init?.headers).get('Authorization')).toBe(
+      'MX-Identity delegated',
+    );
+  });
+
   it('returns supported component metadata from the gateway DTO', async () => {
     const calendars = [
       {

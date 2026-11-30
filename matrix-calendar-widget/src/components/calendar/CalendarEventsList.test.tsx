@@ -128,6 +128,38 @@ describe('<CalendarEventsList />', () => {
     expect(screen.getByText('Team calendar')).toBeVisible();
   });
 
+  it('distinguishes room and personal calendars with identical names in event rows', () => {
+    render(
+      <CalendarEventsList
+        calendars={[
+          { ...calendar, operatorManaged: true },
+          { id: 'personal', name: calendar.name },
+        ]}
+        events={[
+          event,
+          {
+            ...event,
+            id: 'personal-event',
+            calendarId: 'personal',
+            title: 'Personal event',
+          },
+        ]}
+        onSelectEvent={vi.fn()}
+        roomCalendarId={calendar.id}
+      />,
+    );
+    expect(
+      screen.getByRole('button', {
+        name: /Team planning.*Team calendar \(Room\)/,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: /Personal event.*Team calendar \(Personal\)/,
+      }),
+    ).toBeInTheDocument();
+  });
+
   it('shows floating times in the viewer local zone', () => {
     const originalZone = Settings.defaultZone;
     Settings.defaultZone = 'Europe/Stockholm';

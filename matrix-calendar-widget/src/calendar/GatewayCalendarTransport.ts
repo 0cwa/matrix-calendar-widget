@@ -16,6 +16,15 @@
 
 import { CalendarRepositoryError } from '@matrix-calendar-widget/calendar';
 
+export class GatewayHttpError extends CalendarRepositoryError {
+  constructor(readonly status: number) {
+    super(
+      status === 403 ? 'permission-denied' : 'request-failed',
+      `Calendar gateway request failed with status ${status}`,
+    );
+  }
+}
+
 export type GatewayCalendarTransportOptions = {
   baseUrl: string;
   getAuthorizationHeader: () => Promise<string | undefined>;
@@ -26,6 +35,23 @@ export class RoomCalendarBindingMissingError extends CalendarRepositoryError {
   constructor() {
     super('request-failed', 'Room calendar binding missing');
   }
+}
+
+/** Errors that require rechecking the authorized room context. */
+export function isRoomCalendarAccessChange(error: unknown): boolean {
+  return (
+    error instanceof RoomCalendarBindingMissingError ||
+    isRoomCalendarAccessDenied(error) ||
+    (error instanceof GatewayHttpError && error.status === 404)
+  );
+}
+
+export function isRoomCalendarAccessDenied(error: unknown): boolean {
+  return (
+    (error instanceof GatewayHttpError && error.status === 403) ||
+    (error instanceof CalendarRepositoryError &&
+      error.code === 'authentication-required')
+  );
 }
 
 /** Owns gateway URL, authentication-header, and HTTP error handling. */
@@ -193,9 +219,6 @@ export class GatewayCalendarTransport {
       }
     }
 
-    throw new CalendarRepositoryError(
-      response.status === 403 ? 'permission-denied' : 'request-failed',
-      `Calendar gateway request failed with status ${response.status}`,
-    );
+    throw new GatewayHttpError(response.status);
   }
 }

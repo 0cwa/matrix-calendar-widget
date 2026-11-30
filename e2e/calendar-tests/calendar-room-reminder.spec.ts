@@ -15,8 +15,174 @@
  */
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { waitForDialogTransitions } from './waitForDialogTransitions';
+
+declare global {
+  interface Window {
+    __syntheticCalendarRefreshPending?: boolean;
+    __finishSyntheticCalendarRefresh?: () => void;
+    __syntheticEventCreateCount?: number;
+    __syntheticReminderSaveAttempts?: number;
+    __syntheticReminderSaveCount?: number;
+  }
+}
+
+type CreateHandoffScenario = {
+  width: number;
+  height: number;
+  allDay: boolean;
+};
+
+async function runCreateHandoffScenario(
+  page: Page,
+  scenario: CreateHandoffScenario,
+) {
+  await page.clock.setFixedTime(new Date('2026-10-01T10:00:00.000Z'));
+  await page.setViewportSize({
+    width: scenario.width,
+    height: scenario.height,
+  });
+  await page.goto(
+    `/browser-tests/index.html?mode=room-create-handoff&fail-first-reminder=1&delay-calendar-refresh=1${scenario.allDay ? '&all-day=1' : ''}&meetings_bot_user_id=%40calendar-bot%3Aexample.test`,
+  );
+  await page.getByRole('button', { name: 'Create event', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Create event' });
+  await editor.getByRole('textbox', { name: /^Title/ }).fill('Handoff test');
+  if (scenario.allDay) {
+    await editor.getByLabel('All day').check();
+    await editor.getByLabel('Start').fill('2026-10-10');
+    await editor.locator('input[type="date"]').nth(1).fill('2026-10-11');
+    await expect(
+      editor.getByText(
+        'This will add a Calendar app alert one day before the all-day event.',
+      ),
+    ).toBeVisible();
+  } else {
+    await expect(
+      editor.getByText(
+        'This will add a Calendar app alert 15 minutes before the event.',
+      ),
+    ).toBeVisible();
+  }
+  const handoff = editor.getByRole('button', {
+    name: 'Save and set up room notifications',
+  });
+  const create = editor.getByRole('button', {
+    name: 'Create event',
+    exact: true,
+  });
+  await expect(handoff).toBeVisible();
+  await expect(handoff).toBeInViewport();
+  await expect(create).toBeInViewport();
+  const editorWidths = await editor.evaluate((element) => ({
+    clientWidth: element.clientWidth,
+    scrollWidth: element.scrollWidth,
+  }));
+  expect(editorWidths.scrollWidth).toBeLessThanOrEqual(
+    editorWidths.clientWidth,
+  );
+  await handoff.evaluate((button) => {
+    (button as HTMLButtonElement).click();
+    (button as HTMLButtonElement).click();
+  });
+
+  const details = page.getByRole('dialog', { name: 'Handoff test' });
+  await expect(details).toBeVisible();
+  await expect(editor).toBeHidden();
+  await waitForDialogTransitions(details);
+  await expect
+    .poll(() =>
+      details.evaluate((dialog) => dialog.contains(document.activeElement)),
+    )
+    .toBe(true);
+  await expect(
+    details.getByText('Event saved in Room calendar.'),
+  ).toBeVisible();
+  await expect(
+    details.getByRole('button', { name: 'Close Matrix room notifications' }),
+  ).toHaveAttribute('aria-expanded', 'true');
+  await expect(
+    details.getByText(
+      scenario.allDay
+        ? 'Calendar app alert 1: 1 day before the event starts'
+        : 'Calendar app alert 1: 15 minutes before the event starts',
+    ),
+  ).toBeVisible();
+
+  const destination = details.getByRole('combobox', {
+    name: 'Who to notify in this room',
+  });
+  await page.waitForFunction(
+    () => window.__syntheticCalendarRefreshPending === true,
+  );
+  if (scenario.allDay) {
+    await destination.click();
+    await page.getByRole('option', { name: 'Whole room', exact: true }).click();
+    await expect(details.getByTestId('room-reminder-status')).toHaveText(
+      /Unsaved change: Matrix will ping/,
+    );
+  }
+  await page.evaluate(() => window.__finishSyntheticCalendarRefresh?.());
+  await page.waitForFunction(
+    () => window.__syntheticCalendarRefreshPending === false,
+  );
+  if (scenario.allDay) {
+    await expect(details.getByTestId('room-reminder-status')).toHaveText(
+      /Unsaved change: Matrix will ping/,
+    );
+  } else {
+    await destination.click();
+    await page.getByRole('option', { name: 'Whole room', exact: true }).click();
+  }
+  await details
+    .getByRole('button', { name: 'Save room notification', exact: true })
+    .click();
+  await expect(
+    details.getByRole('alert').filter({
+      hasText: 'Matrix room notification settings were not saved.',
+    }),
+  ).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => window.__syntheticEventCreateCount ?? 0))
+    .toBe(1);
+
+  await details
+    .getByRole('button', { name: 'Retry notification', exact: true })
+    .click();
+  await expect(
+    details
+      .getByTestId('room-reminder-status')
+      .filter({ hasText: /^Saved: Matrix pings/ }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.__syntheticReminderSaveAttempts ?? 0),
+    )
+    .toBe(2);
+  expect(
+    await page.evaluate(() => window.__syntheticEventCreateCount ?? 0),
+  ).toBe(1);
+  await waitForDialogTransitions(details);
+  const accessibility = await new AxeBuilder({ page })
+    .include('[role="dialog"]')
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+}
+
+for (const scenario of [
+  { width: 320, height: 640, allDay: false },
+  { width: 420, height: 740, allDay: true },
+]) {
+  test(`create handoff keeps event success separate from reminder retry at ${scenario.width}x${scenario.height} (${scenario.allDay ? 'all-day' : 'timed'})`, async ({
+    page,
+  }) => {
+    await runCreateHandoffScenario(page, scenario);
+    await expect
+      .poll(() => page.evaluate(() => window.__syntheticReminderSaveCount ?? 0))
+      .toBe(1);
+  });
+}
 
 for (const theme of ['light', 'dark']) {
   test(`saved and draft notification status is accessible at 360 pixels in ${theme}`, async ({

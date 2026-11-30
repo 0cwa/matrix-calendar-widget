@@ -24,6 +24,7 @@ import {
 import type { WidgetApi } from '@matrix-widget-toolkit/api';
 import { WidgetApiMockProvider } from '@matrix-widget-toolkit/react';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -33,11 +34,12 @@ import {
 import userEvent from '@testing-library/user-event';
 import { Settings } from 'luxon';
 import { PropsWithChildren } from 'react';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import { axe } from 'vitest-axe';
 import {
   CalendarRepositoryProvider,
+  useInvalidateCalendarRepository,
   type CalendarRoomCapabilities,
   type CalendarRoomReminderAlarmOption,
 } from '../../calendar';
@@ -205,6 +207,327 @@ function createRoomCalendarRepository(
 }
 
 describe('<CalendarEventDetailsDialog />', () => {
+  it('opens room notifications and names the saved room after the create handoff', async () => {
+    const { repository, roomEvent } = createRoomCalendarRepository({
+      calendarId: 'room-calendar',
+      roomId: '!authorized-room:example.test',
+
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    });
+    render(
+      <CalendarEventDetailsDialog
+        event={roomEvent}
+        onClose={vi.fn()}
+        openRoomReminderSettings
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+
+    expect(
+      await screen.findByText('Event saved in Room calendar.'),
+    ).toBeVisible();
+    const details = screen.getByRole('dialog', { name: roomEvent.title });
+    await waitFor(() =>
+      expect(
+        within(details).getByTestId('event-details-content'),
+      ).toHaveFocus(),
+    );
+    expect(
+      await screen.findByRole('button', {
+        name: 'Close Matrix room notifications',
+      }),
+    ).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('does not reuse the Surface snapshot after its own calendar read fails', async () => {
+    const capabilities: CalendarRoomCapabilities = {
+      calendarId: 'matrix-calendar-target://room/room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    };
+    const { repository, roomEvent } =
+      createRoomCalendarRepository(capabilities);
+    let rejectCalendarRead!: (error: Error) => void;
+    repository.listCalendarsWithAvailability.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCalendarRead = reject;
+        }),
+    );
+    const onClose = vi.fn();
+    render(
+      <CalendarEventDetailsDialog
+        event={roomEvent}
+        expectedRoomId={capabilities.roomId}
+        calendarSnapshot={{
+          repository,
+          state: {
+            data: [
+              {
+                ...calendar,
+                id: capabilities.calendarId,
+                name: 'Room calendar',
+                operatorManaged: true,
+              },
+            ],
+            loading: false,
+            partialAvailability: false,
+            canManageCalendarCollections: false,
+            roomCapabilities: capabilities,
+            hasCurrentData: true,
+          },
+        }}
+        onClose={onClose}
+        openRoomReminderSettings
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+
+    expect(
+      await screen.findByText('Event saved in Room calendar.'),
+    ).toBeVisible();
+    await act(async () => {
+      rejectCalendarRead(new Error('calendar access denied'));
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('keeps an open reminder draft through a delayed same-room calendar refresh', async () => {
+    const capabilities: CalendarRoomCapabilities = {
+      calendarId: 'matrix-calendar-target://room/room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    };
+    const { repository, roomEvent } =
+      createRoomCalendarRepository(capabilities);
+    const option: CalendarRoomReminderAlarmOption = {
+      eventUid: roomEvent.uid,
+      recurrenceId: null,
+      alarmUid: 'handoff-alarm',
+      timingType: 'timed',
+      supported: true,
+      requiresAllDaySchedule: false,
+      relatedTo: 'start',
+      trigger: {
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 15,
+        seconds: 0,
+        isNegative: true,
+      },
+    };
+    repository.listRoomReminderAlarmOptions.mockResolvedValue([option]);
+    let invalidateCalendars: (() => void) | undefined;
+    let releaseRefresh!: (result: {
+      calendars: Calendar[];
+      partialAvailability: boolean;
+      canManageCalendarCollections: boolean;
+      roomCapabilities: CalendarRoomCapabilities;
+    }) => void;
+
+    function RefreshableHandoff() {
+      invalidateCalendars = useInvalidateCalendarRepository();
+      return (
+        <>
+          <CalendarEventDetailsDialog
+            event={roomEvent}
+            expectedRoomId={capabilities.roomId}
+            onClose={vi.fn()}
+            openRoomReminderSettings
+          />
+        </>
+      );
+    }
+
+    render(<RefreshableHandoff />, { wrapper: createWrapper(repository) });
+    const details = await screen.findByRole('dialog', {
+      name: roomEvent.title,
+    });
+    const destination = await within(details).findByRole('combobox', {
+      name: 'Who to notify in this room',
+    });
+    await userEvent.click(destination);
+    await userEvent.click(screen.getByRole('option', { name: 'Whole room' }));
+    expect(
+      within(details).getByTestId('room-reminder-status'),
+    ).toHaveTextContent(/Unsaved change: Matrix will ping/);
+
+    repository.listCalendarsWithAvailability.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseRefresh = resolve;
+        }),
+    );
+    act(() => invalidateCalendars?.());
+    await waitFor(() => expect(releaseRefresh).toBeDefined());
+    expect(
+      within(details).getByTestId('room-reminder-status'),
+    ).toHaveTextContent(/Unsaved change: Matrix will ping/);
+    releaseRefresh({
+      calendars: [
+        {
+          ...calendar,
+          id: capabilities.calendarId,
+          name: 'Room calendar',
+          operatorManaged: true,
+        },
+      ],
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+      roomCapabilities: capabilities,
+    });
+    await waitFor(() =>
+      expect(
+        within(details).getByTestId('room-reminder-status'),
+      ).toHaveTextContent(/Unsaved change: Matrix will ping/),
+    );
+  });
+
+  it('closes a create handoff when refreshed room capabilities deny reminder access', async () => {
+    const capabilities: CalendarRoomCapabilities = {
+      calendarId: 'matrix-calendar-target://room/room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    };
+    const { repository, roomEvent } =
+      createRoomCalendarRepository(capabilities);
+    const onClose = vi.fn();
+    const deniedCapabilities = {
+      ...capabilities,
+      canManageReminders: false,
+    };
+    let invalidateCalendars: (() => void) | undefined;
+
+    function RefreshableHandoff() {
+      invalidateCalendars = useInvalidateCalendarRepository();
+      return (
+        <>
+          <CalendarEventDetailsDialog
+            event={roomEvent}
+            expectedRoomId={capabilities.roomId}
+            onClose={onClose}
+            openRoomReminderSettings
+          />
+        </>
+      );
+    }
+
+    render(<RefreshableHandoff />, { wrapper: createWrapper(repository) });
+    await screen.findByRole('button', {
+      name: 'Close Matrix room notifications',
+    });
+    repository.listCalendarsWithAvailability.mockResolvedValueOnce({
+      calendars: [
+        {
+          ...calendar,
+          id: capabilities.calendarId,
+          name: 'Room calendar',
+          operatorManaged: true,
+        },
+      ],
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+      roomCapabilities: deniedCapabilities,
+    });
+    act(() => invalidateCalendars?.());
+    await waitFor(() =>
+      expect(repository.listCalendarsWithAvailability).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
+  it('keeps an unsaved notification draft when the room is renamed', async () => {
+    const roomId = '!authorized-room:example.test';
+    const { repository, roomEvent } = createRoomCalendarRepository({
+      calendarId: 'room-calendar',
+      roomId,
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    });
+    repository.listRoomReminderAlarmOptions.mockResolvedValue([
+      {
+        eventUid: roomEvent.uid,
+        recurrenceId: null,
+        alarmUid: 'one',
+        timingType: 'timed',
+        supported: true,
+        requiresAllDaySchedule: false,
+        relatedTo: 'start',
+        trigger: {
+          weeks: 0,
+          days: 0,
+          hours: 0,
+          minutes: 15,
+          seconds: 0,
+          isNegative: true,
+        },
+      },
+    ]);
+    const signals = new Subject<{ room_id: string; state_key: string }>();
+    const api = {
+      receiveStateEvents: vi.fn().mockResolvedValue([]),
+      observeStateEvents: vi.fn((type: string) =>
+        type === 'm.room.name' ? signals : of(),
+      ),
+    } as unknown as WidgetApi;
+    Object.assign(repository, {
+      roomNameRefreshRoomId: roomId,
+      refreshRoomCalendarName: vi.fn().mockResolvedValue({
+        id: roomEvent.calendarId,
+        name: 'Renamed',
+        operatorManaged: true,
+      }),
+    });
+    const widgetApiPromise = Promise.resolve(api);
+    function Wrapper({ children }: PropsWithChildren<{}>) {
+      return (
+        <WidgetApiMockProvider value={api}>
+          <CalendarRepositoryProvider
+            repository={repository}
+            widgetApiPromise={widgetApiPromise}
+          >
+            {children}
+          </CalendarRepositoryProvider>
+        </WidgetApiMockProvider>
+      );
+    }
+    render(<CalendarEventDetailsDialog event={roomEvent} onClose={vi.fn()} />, {
+      wrapper: Wrapper,
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Matrix room notifications' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('combobox', {
+        name: 'Who to notify in this room',
+      }),
+    );
+    await userEvent.click(screen.getByRole('option', { name: 'Whole room' }));
+    expect(
+      screen.getByText('Save each changed room notification below.'),
+    ).toBeVisible();
+    await act(async () => {
+      signals.next({ room_id: roomId, state_key: '' });
+    });
+    await screen.findByText('Renamed');
+    expect(
+      screen.getByText('Save each changed room notification below.'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('combobox', { name: 'Who to notify in this room' }),
+    ).toHaveTextContent('Whole room');
+  });
+
   it('clears draft protection when the selected event changes', async () => {
     const { repository, roomEvent } = createRoomCalendarRepository({
       calendarId: 'room-calendar',
@@ -497,6 +820,75 @@ describe('<CalendarEventDetailsDialog />', () => {
       await screen.findByRole('dialog', { name: 'Edit event' }),
     ).toBeVisible();
   });
+
+  it('retries only room notification settings after a failed save', async () => {
+    const { repository, roomEvent } = createRoomCalendarRepository({
+      calendarId: 'room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    });
+    const createEvent = vi.spyOn(repository, 'createEvent');
+    const option: CalendarRoomReminderAlarmOption = {
+      eventUid: roomEvent.uid,
+      recurrenceId: null,
+      alarmUid: 'one',
+      timingType: 'timed',
+      supported: true,
+      requiresAllDaySchedule: false,
+      relatedTo: 'start',
+      trigger: {
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 15,
+        seconds: 0,
+        isNegative: true,
+      },
+    };
+    repository.listRoomReminderAlarmOptions.mockResolvedValue([option]);
+    repository.enableRoomReminder
+      .mockRejectedValueOnce(new Error('temporary notification failure'))
+      .mockResolvedValueOnce({
+        eventUid: roomEvent.uid,
+        alarmUid: option.alarmUid,
+        recurrenceId: null,
+        target: { kind: 'room' },
+        allDaySchedule: null,
+        revision: 1,
+      });
+    render(<CalendarEventDetailsDialog event={roomEvent} onClose={vi.fn()} />, {
+      wrapper: createWrapper(repository),
+    });
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Matrix room notifications' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('combobox', {
+        name: 'Who to notify in this room',
+      }),
+    );
+    await userEvent.click(screen.getByRole('option', { name: 'Whole room' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save room notification' }),
+    );
+    await screen.findByText(/Matrix room notification settings were not saved/);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Retry notification' }),
+    );
+
+    await waitFor(() =>
+      expect(repository.enableRoomReminder).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('room-reminder-status')).toHaveTextContent(
+        /Saved: Matrix pings/,
+      ),
+    );
+    expect(createEvent).not.toHaveBeenCalled();
+  });
   it.each([
     ['#123456ff', true],
     [undefined, false],
@@ -755,14 +1147,14 @@ describe('<CalendarEventDetailsDialog />', () => {
       await screen.findByRole('button', { name: 'Matrix room notifications' }),
     );
     await screen.findByText(/There is no calendar app alert on this event yet/);
+    expect(
+      screen.getByText(
+        'Calendar app alerts stay on the event. Matrix room notifications are sent separately by the room bot and require current room permissions.',
+      ),
+    ).toBeVisible();
     await userEvent.click(
       screen.getByRole('button', { name: 'Edit calendar app alert' }),
     );
-    expect(
-      await screen.findByText(
-        /For a timed event, a supported alert sets when the room is notified\. For an all-day event, you choose a separate day, time and time zone/,
-      ),
-    ).toBeInTheDocument();
     await userEvent.click(await screen.findByLabelText('Calendar app alert'));
     expect(
       await screen.findByRole('button', {

@@ -380,10 +380,15 @@ export function CalendarRoomReminderPicker({
               >
                 {savingKey === key
                   ? t('calendarEvents.roomReminder.saving', 'Saving…')
-                  : t(
-                      'calendarEvents.roomReminder.save',
-                      'Save room notification',
-                    )}
+                  : error
+                    ? t(
+                        'calendarEvents.roomReminder.retryNotification',
+                        'Retry notification',
+                      )
+                    : t(
+                        'calendarEvents.roomReminder.save',
+                        'Save room notification',
+                      )}
               </Button>
             </Stack>
           </Stack>

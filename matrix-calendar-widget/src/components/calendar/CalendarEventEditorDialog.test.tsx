@@ -246,6 +246,7 @@ describe('<CalendarEventEditorDialog />', () => {
       <CalendarEventEditorDialog
         calendars={[calendar]}
         event={event}
+        roomCalendarId={calendar.id}
         onClose={onClose}
         onSaveAndConfigureRoomReminders={onSaveAndConfigureRoomReminders}
         open
@@ -277,6 +278,214 @@ describe('<CalendarEventEditorDialog />', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(onSaveAndConfigureRoomReminders).not.toHaveBeenCalled();
     reportValidity.mockRestore();
+  });
+
+  it.each([
+    { timingType: 'timed' as const, expected: { days: 0, minutes: 15 } },
+    { timingType: 'all-day' as const, expected: { days: 1, minutes: 0 } },
+  ])(
+    'adds a visible relative app alert when explicit notification setup has none ($timingType)',
+    async ({ timingType, expected }) => {
+      const repository = new InMemoryCalendarRepository({
+        calendars: [calendar],
+        events: [],
+      });
+      const onClose = vi.fn();
+      const onSaveAndConfigureRoomReminders = vi.fn();
+      render(
+        <CalendarEventEditorDialog
+          calendars={[calendar]}
+          onClose={onClose}
+          onSaveAndConfigureRoomReminders={onSaveAndConfigureRoomReminders}
+          open
+          roomCalendarId={calendar.id}
+        />,
+        { wrapper: createWrapper(repository) },
+      );
+
+      const title = await screen.findByRole('textbox', { name: /Title/i });
+      await userEvent.type(title, 'Notification handoff');
+      if (timingType === 'all-day') {
+        await userEvent.click(
+          screen.getByRole('checkbox', { name: 'All day' }),
+        );
+      }
+      expect(
+        screen.getByText(
+          timingType === 'all-day'
+            ? 'This will add a Calendar app alert one day before the all-day event.'
+            : 'This will add a Calendar app alert 15 minutes before the event.',
+        ),
+      ).toBeVisible();
+      await userEvent.click(
+        screen.getByRole('button', {
+          name: 'Save and set up room notifications',
+        }),
+      );
+
+      await waitFor(() =>
+        expect(onSaveAndConfigureRoomReminders).toHaveBeenCalledOnce(),
+      );
+      const savedEvent = onSaveAndConfigureRoomReminders.mock.calls[0][0];
+      expect(savedEvent.alarm).toMatchObject({
+        action: 'display',
+        trigger: {
+          weeks: 0,
+          days: expected.days,
+          hours: 0,
+          minutes: expected.minutes,
+          seconds: 0,
+        },
+      });
+      expect(onClose).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('keeps a selected calendar app alert when handing an existing event to room notifications', async () => {
+    const eventWithAlert: CalendarEvent = {
+      ...event,
+      alarm: {
+        action: 'display',
+        trigger: {
+          weeks: 0,
+          days: 0,
+          hours: 1,
+          minutes: 0,
+          seconds: 0,
+        },
+      },
+    };
+    const repository = new InMemoryCalendarRepository({
+      calendars: [calendar],
+      events: [eventWithAlert],
+    });
+    const onSaveAndConfigureRoomReminders = vi.fn();
+    render(
+      <CalendarEventEditorDialog
+        calendars={[calendar]}
+        event={eventWithAlert}
+        onClose={vi.fn()}
+        onSaveAndConfigureRoomReminders={onSaveAndConfigureRoomReminders}
+        open
+        roomCalendarId={calendar.id}
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+
+    await screen.findByRole('dialog', { name: 'Edit event' });
+    expect(
+      screen.getByText(
+        'The selected Calendar app alert and its timing will be kept.',
+      ),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save and set up room notifications',
+      }),
+    );
+
+    await waitFor(() =>
+      expect(onSaveAndConfigureRoomReminders).toHaveBeenCalledOnce(),
+    );
+    expect(onSaveAndConfigureRoomReminders.mock.calls[0][0].alarm).toEqual(
+      eventWithAlert.alarm,
+    );
+  });
+
+  it('requires a saved alert before handing an existing event to room notifications', async () => {
+    const repository = new InMemoryCalendarRepository({
+      calendars: [calendar],
+      events: [event],
+    });
+    const updateEvent = vi.spyOn(repository, 'updateEvent');
+    const onSaveAndConfigureRoomReminders = vi.fn();
+
+    render(
+      <CalendarEventEditorDialog
+        calendars={[calendar]}
+        event={event}
+        onClose={vi.fn()}
+        onSaveAndConfigureRoomReminders={onSaveAndConfigureRoomReminders}
+        open
+        roomCalendarId={calendar.id}
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+
+    await screen.findByRole('dialog', { name: 'Edit event' });
+    expect(
+      screen.getByText(
+        'Save a Calendar app alert first. Room notifications use a saved alert as their timing source.',
+      ),
+    ).toBeVisible();
+    await userEvent.clear(screen.getByRole('textbox', { name: /Title/i }));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: /Title/i }),
+      'Updated planning',
+    );
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save and set up room notifications',
+      }),
+    );
+
+    await waitFor(() =>
+      expect(onSaveAndConfigureRoomReminders).toHaveBeenCalledOnce(),
+    );
+    expect(updateEvent.mock.calls[0][2]).not.toHaveProperty('alarm');
+    expect(
+      onSaveAndConfigureRoomReminders.mock.calls[0][0].alarm,
+    ).toBeUndefined();
+  });
+
+  it('does not offer alarm setup for an unsupported existing alert or send an alarm operation', async () => {
+    const opaqueAlarmEvent: CalendarEvent = {
+      ...event,
+      id: 'opaque-alarm-handoff',
+      unsupportedAlarm: true,
+    };
+    const repository = new InMemoryCalendarRepository({
+      calendars: [calendar],
+      events: [opaqueAlarmEvent],
+    });
+    const updateEvent = vi.spyOn(repository, 'updateEvent');
+    const onSaveAndConfigureRoomReminders = vi.fn();
+
+    render(
+      <CalendarEventEditorDialog
+        calendars={[calendar]}
+        event={opaqueAlarmEvent}
+        onClose={vi.fn()}
+        onSaveAndConfigureRoomReminders={onSaveAndConfigureRoomReminders}
+        open
+        roomCalendarId={calendar.id}
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+
+    await screen.findByRole('dialog', { name: 'Edit event' });
+    expect(screen.getByLabelText('Calendar app alert')).toBeDisabled();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Save and set up room notifications',
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.clear(screen.getByRole('textbox', { name: /Title/i }));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: /Title/i }),
+      'Updated opaque alarm event',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(updateEvent).toHaveBeenCalledOnce());
+    expect(updateEvent.mock.calls[0][2]).not.toHaveProperty('alarm');
+    expect(onSaveAndConfigureRoomReminders).not.toHaveBeenCalled();
+    await expect(
+      repository.getEvent('team', opaqueAlarmEvent.id),
+    ).resolves.toMatchObject({
+      title: 'Updated opaque alarm event',
+      unsupportedAlarm: true,
+    });
   });
 
   it('keeps actions and blocking reasons outside the scrolling fields', async () => {
@@ -838,6 +1047,7 @@ describe('<CalendarEventEditorDialog />', () => {
         title: 'Created event',
       }),
     );
+    expect(createEvent.mock.calls[0][1]).not.toHaveProperty('alarm');
 
     await expect(repository.getEvent('team', 'created')).resolves.toMatchObject(
       {
@@ -845,6 +1055,9 @@ describe('<CalendarEventEditorDialog />', () => {
         title: 'Created event',
         calendarId: 'team',
       },
+    );
+    await expect(repository.getEvent('team', 'created')).resolves.toMatchObject(
+      { alarm: undefined },
     );
   });
 
@@ -1442,6 +1655,7 @@ describe('<CalendarEventEditorDialog />', () => {
     });
     const updateEvent = vi.spyOn(repository, 'updateEvent');
     const onSaved = vi.fn();
+    const onSaveAndConfigureRoomReminders = vi.fn();
     const onClose = vi.fn();
 
     render(
@@ -1451,7 +1665,9 @@ describe('<CalendarEventEditorDialog />', () => {
         occurrence={{ recurrenceId, event: occurrence }}
         onClose={onClose}
         onSaved={onSaved}
+        onSaveAndConfigureRoomReminders={onSaveAndConfigureRoomReminders}
         open
+        roomCalendarId={calendar.id}
         viewerTimezone="America/Los_Angeles"
       />,
       { wrapper: createWrapper(repository) },
@@ -1463,15 +1679,27 @@ describe('<CalendarEventEditorDialog />', () => {
     expect(
       await screen.findByText(/every later occurrence will use the start/),
     ).toBeVisible();
+    expect(
+      screen.getByText(
+        'Save a Calendar app alert first. Room notifications use a saved alert as their timing source.',
+      ),
+    ).toBeVisible();
     fireEvent.change(screen.getByLabelText(/^Start/), {
       target: { value: '2026-10-07T11:00' },
     });
     fireEvent.change(screen.getByLabelText(/^End/), {
       target: { value: '2026-10-07T12:00' },
     });
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Save and set up room notifications',
+      }),
+    );
 
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(onSaveAndConfigureRoomReminders).toHaveBeenCalledOnce(),
+    );
+    expect(onClose).toHaveBeenCalledOnce();
     expect(updateEvent).toHaveBeenCalledWith(
       'team',
       boundedEvent.id,
@@ -1502,7 +1730,9 @@ describe('<CalendarEventEditorDialog />', () => {
         },
       }),
     );
+    expect(updateEvent.mock.calls[0][2]).not.toHaveProperty('alarm');
     const saved = await repository.getEvent('team', boundedEvent.id);
+    expect(saved.alarm).toBeUndefined();
     expect(saved.timing).toEqual(boundedEvent.timing);
     expect(saved.recurrence?.overrides).toHaveLength(1);
     expect(onSaved).toHaveBeenCalledWith(
