@@ -236,9 +236,8 @@ export function CalendarEventsSurface({
   // focus on the surface instead of losing it to the document.
   const keepFocus = () => surfaceRef.current?.focus();
   const roomCalendarUnavailable =
-    !calendars.roomCapabilities &&
-    !calendars.partialAvailability &&
-    !events.partialAvailability;
+    calendars.roomAvailability !== undefined &&
+    calendars.roomAvailability !== 'ready';
   const partiallyAvailable =
     calendars.partialAvailability || events.partialAvailability;
   const query = filters.filterText?.trim();
@@ -397,11 +396,46 @@ export function CalendarEventsSurface({
         )}
         {roomCalendarUnavailable && (
           <Box px={1} pb={1}>
-            <Alert role="status" severity="info">
-              {t(
-                'calendarEvents.roomCalendarUnavailable',
-                'A team calendar isn’t available in this room. Ask a room moderator or calendar administrator to check setup.',
-              )}
+            <Alert
+              role="status"
+              severity={
+                calendars.roomAvailability === 'unavailable'
+                  ? 'warning'
+                  : 'info'
+              }
+              action={
+                calendars.roomAvailability === 'unavailable' ? (
+                  <Button
+                    onClick={() => {
+                      keepFocus();
+                      invalidate();
+                    }}
+                  >
+                    {t('calendarEvents.retry', 'Retry')}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {calendars.roomAvailability === 'unconfigured'
+                ? t(
+                    'calendarEvents.roomUnconfigured',
+                    'This room does not have a calendar yet. Ask a room moderator or calendar administrator about setup.',
+                  )
+                : calendars.roomAvailability === 'access-denied' ||
+                    calendars.roomAvailability === 'unknown'
+                  ? t(
+                      'calendarEvents.roomAccessDenied',
+                      'We couldn’t verify your access to this room’s calendar.',
+                    )
+                  : calendars.roomAvailability === 'disabled'
+                    ? t(
+                        'calendarEvents.roomDisabled',
+                        'The room calendar is currently disabled.',
+                      )
+                    : t(
+                        'calendarEvents.roomUnavailable',
+                        'The room calendar could not be loaded. Try again.',
+                      )}
             </Alert>
           </Box>
         )}

@@ -241,15 +241,16 @@ describe('<CalendarEventsSurface /> feedback', () => {
     );
   });
 
-  it('only explains missing room setup when there is no calendar', async () => {
+  it('shows a neutral empty state when calendar availability is unknown', async () => {
     renderSurface(
       new InMemoryCalendarRepository({ calendars: [], events: [] }),
       { onCreateEvent: vi.fn() },
     );
 
     expect(
-      await screen.findByText(/A team calendar isn’t available in this room/),
+      await screen.findByText('There is no calendar to show.'),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/Ask a room moderator/)).not.toBeInTheDocument();
     expect(screen.queryByText(/No events/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });

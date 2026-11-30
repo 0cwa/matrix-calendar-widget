@@ -32,6 +32,7 @@ import {
 } from './CalendarRepositoryProvider';
 import {
   isCalendarTargetAvailabilityRepository,
+  type CalendarListWithAvailability,
   type CalendarRoomCapabilities,
 } from './CalendarTargetAvailabilityRepository';
 
@@ -54,6 +55,7 @@ export type CalendarListQueryState = CalendarQueryState<Calendar[]> & {
   partialAvailability: boolean;
   canManageCalendarCollections: boolean;
   roomCapabilities?: CalendarRoomCapabilities;
+  roomAvailability?: CalendarListWithAvailability['roomAvailability'];
 };
 
 export type CalendarEventsQueryState = CalendarQueryState<CalendarEvent[]> & {
@@ -69,7 +71,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
   const repository = useCalendarRepository();
   const revision = useCalendarRepositoryRevision();
   const [state, setState] = useState<
-    CalendarListQueryState & { source?: CalendarRepository }
+    CalendarListQueryState & { source?: CalendarRepository; hasData?: boolean }
   >({
     data: [],
     loading: true,
@@ -80,12 +82,35 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
   useEffect(() => {
     let ignore = false;
 
-    setState((current) => ({ ...current, loading: true, error: undefined }));
+    setState((current) =>
+      current.source === repository
+        ? { ...current, loading: true, error: undefined }
+        : {
+            data: [],
+            loading: true,
+            partialAvailability: false,
+            canManageCalendarCollections: false,
+          },
+    );
 
     async function loadCalendars() {
       try {
         const result = isCalendarTargetAvailabilityRepository(repository)
-          ? await repository.listCalendarsWithAvailability()
+          ? await repository.listCalendarsWithAvailability((result) => {
+              if (!ignore) {
+                setState({
+                  data: result.calendars,
+                  loading: false,
+                  partialAvailability: result.partialAvailability,
+                  canManageCalendarCollections:
+                    result.canManageCalendarCollections,
+                  roomCapabilities: result.roomCapabilities,
+                  roomAvailability: result.roomAvailability,
+                  source: repository,
+                  hasData: true,
+                });
+              }
+            })
           : {
               calendars: await repository.listCalendars(),
               partialAvailability: false,
@@ -98,7 +123,9 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
             partialAvailability: result.partialAvailability,
             canManageCalendarCollections: result.canManageCalendarCollections,
             roomCapabilities: result.roomCapabilities,
+            roomAvailability: result.roomAvailability,
             source: repository,
+            hasData: true,
           });
         }
       } catch (error: unknown) {
@@ -110,6 +137,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
             partialAvailability: false,
             canManageCalendarCollections: false,
             roomCapabilities: undefined,
+            source: repository,
           });
         }
       }
@@ -122,9 +150,18 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
     };
   }, [repository, revision]);
 
-  const { source, ...result } = state;
+  const { source, hasData, ...result } = state;
 
-  return { ...result, hasCurrentData: source === repository };
+  if (source !== repository) {
+    return {
+      data: [],
+      loading: true,
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+      hasCurrentData: false,
+    };
+  }
+  return { ...result, hasCurrentData: hasData === true };
 }
 
 export function useCalendarEvents(
@@ -162,7 +199,17 @@ export function useCalendarEvents(
       ]),
     };
 
-    setState((current) => ({ ...current, loading: true, error: undefined }));
+    setState((current) =>
+      current.source?.repository === repository &&
+      current.source.queryKey === source.queryKey
+        ? { ...current, loading: true, error: undefined }
+        : {
+            data: [],
+            diagnostics: [],
+            loading: true,
+            partialAvailability: false,
+          },
+    );
 
     async function loadEvents() {
       try {
@@ -219,6 +266,18 @@ export function useCalendarEvents(
   }, [calendarIdsKey, range.end, range.start, repository, revision]);
 
   const { source, ...result } = state;
+
+  // An empty selection has no events and needs no repository response. Mask
+  // the previous query immediately when access removes the last calendar.
+  if (calendarIds.length === 0) {
+    return {
+      data: [],
+      diagnostics: [],
+      loading: false,
+      partialAvailability: false,
+      hasCurrentData: true,
+    };
+  }
 
   return {
     ...result,
