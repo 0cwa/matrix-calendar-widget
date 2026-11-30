@@ -79,7 +79,7 @@ export function CalendarEventEditorFields({
             <Alert severity="info">
               {t(
                 'calendarEvents.editor.instanceAlarmBlocked',
-                'This series contains calendar app alert data, so occurrence and following timing edits are unavailable. Edit the entire series instead. Matrix room notifications are managed separately.',
+                'This series contains calendar app alert data, so edits to individual or following occurrences are unavailable. Edit the entire series instead. Matrix room notifications are managed separately.',
               )}
             </Alert>
           )}

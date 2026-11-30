@@ -1660,7 +1660,7 @@ describe('<CalendarEventEditorDialog />', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('explains why an alarm-bearing series cannot use occurrence timing scope', async () => {
+  it('explains why an alarm-bearing series cannot use occurrence or following scopes', async () => {
     const alarmSeries: CalendarEvent = {
       ...recurringEvent,
       alarm: {
@@ -1718,7 +1718,7 @@ describe('<CalendarEventEditorDialog />', () => {
 
     expect(
       await screen.findByText(
-        'This series contains calendar app alert data, so occurrence and following timing edits are unavailable. Edit the entire series instead. Matrix room notifications are managed separately.',
+        'This series contains calendar app alert data, so edits to individual or following occurrences are unavailable. Edit the entire series instead. Matrix room notifications are managed separately.',
       ),
     ).toBeInTheDocument();
     expect(
