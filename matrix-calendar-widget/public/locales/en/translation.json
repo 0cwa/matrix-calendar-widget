@@ -4,6 +4,7 @@
     "label": "{{date, datetime}}"
   },
   "calendarEvents": {
+    "agendaWithCalendar": "{{scope}} · {{calendar}}",
     "delete": {
       "confirm": "Delete",
       "conflict": "This event changed elsewhere. The latest version was reloaded; review it and retry if you still want to delete it.",
@@ -231,6 +232,7 @@
     },
     "loadError": "Calendar events could not be loaded.",
     "loading": "Loading calendar events",
+    "mixedAgenda": "Room and personal calendars",
     "mixedCompatibilityNotice": "One or more calendars support additional item types. The widget displays and edits VEVENT entries only.",
     "monthDay": {
       "eventCount_one": "{{count}} event",
@@ -250,6 +252,7 @@
       "title": "No events match “{{query}}”"
     },
     "partialAvailability": "Some calendars or events could not be loaded. Available calendars are still shown.",
+    "personalAgenda": "Calendar agenda",
     "recurrence": {
       "addedDates": "Includes additional dates.",
       "changedOccurrences": "Some occurrences have their own changes.",
@@ -279,6 +282,7 @@
     },
     "refreshing": "Refreshing calendar events",
     "retry": "Retry",
+    "roomAgenda": "This room’s agenda",
     "roomCalendarUnavailable": "A team calendar isn’t available in this room. Ask a room moderator or calendar administrator to check setup.",
     "roomReminder": {
       "absoluteTrigger": "This alert is set to an exact UTC time, so a Matrix room notification cannot follow the event if it moves.",
@@ -299,9 +303,13 @@
       "departedPeople_other": "{{count}} saved recipient(s) are no longer joined. They will not be pinged. Save to remove them from this room notification.",
       "description": "Calendar app alerts stay on the event. Matrix room notifications are sent separately by the room bot and require current room permissions.",
       "destination": "Who to notify in this room",
+      "discard": "Discard changes",
+      "discardDescription": "Your room notification changes have not been saved.",
+      "discardTitle": "Discard notification changes?",
       "editCalDavAlarm": "Edit calendar app alert",
       "hours_one": "{{count}} hour",
       "hours_other": "{{count}} hours",
+      "keepEditing": "Keep editing",
       "loading": "Loading reminder settings…",
       "localTime": "Local time",
       "membersUnavailable": "The calendar server could not load joined room members. Selected people cannot be saved until it can; Whole room and Off still work.",
@@ -331,6 +339,7 @@
       "savedTimed": "Saved: Matrix pings {{destination}} when this alert is due.",
       "savedUnsupported": "This saved Matrix room notification cannot be delivered with the current calendar app alert. Update or remove the alert, then set up the notification again.",
       "saveError": "Matrix room notification settings were not saved. The calendar app alert is unchanged. Check the selected people and time zone, and choose a future notification time, then retry.",
+      "saveHint": "Save each changed room notification below.",
       "saving": "Saving…",
       "seconds_one": "{{count}} second",
       "seconds_other": "{{count}} seconds",
@@ -352,6 +361,7 @@
       "timezoneHelp": "Area/city name, for example Europe/Stockholm. The local time is read in this zone.",
       "unsavedAllDay": "Unsaved change: Matrix will ping {{destination}} on {{date}} at {{time}} ({{timezone}}).",
       "unsavedOff": "Unsaved change: Saving will turn off this Matrix room notification.",
+      "unsavedSummary": "Unsaved room notification changes",
       "unsavedTimed": "Unsaved change: Matrix will ping {{destination}} when this alert is due.",
       "unsupportedEventTiming": "Matrix room notifications need a supported event time with a time zone.",
       "unsupportedTimezone": "Matrix room notifications cannot resolve the time-zone rules this event uses.",
@@ -361,7 +371,6 @@
       "wholeRoom": "Whole room",
       "wholeRoomPreview": "everyone in this room"
     },
-    "title": "Calendar events",
     "unsupportedOccurrenceProjection_one": "One event has recurrence or timezone data that the current renderer cannot safely display.",
     "unsupportedOccurrenceProjection_other": "Some events have recurrence or timezone data that the current renderer cannot safely display. Affected events: {{count}}.",
     "unsupportedRangeRecurrence_one": "The current renderer cannot safely display series with THISANDFUTURE range overrides. Affected series: {{count}}.",

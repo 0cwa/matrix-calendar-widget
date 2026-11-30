@@ -4,6 +4,7 @@
     "label": "{{date, datetime}}"
   },
   "calendarEvents": {
+    "agendaWithCalendar": "{{scope}} · {{calendar}}",
     "delete": {
       "confirm": "Löschen",
       "conflict": "Dieser Termin wurde an anderer Stelle geändert. Die neueste Version wurde geladen; prüfe sie und versuche das Löschen erneut, wenn du fortfahren möchtest.",
@@ -231,6 +232,7 @@
     },
     "loadError": "Kalendertermine konnten nicht geladen werden.",
     "loading": "Kalendertermine werden geladen",
+    "mixedAgenda": "Raumkalender und persönliche Kalender",
     "mixedCompatibilityNotice": "Mindestens ein Kalender unterstützt weitere Elementtypen. Das Widget zeigt und bearbeitet ausschließlich VEVENT-Termine.",
     "monthDay": {
       "eventCount_one": "{{count}} Termin",
@@ -250,6 +252,7 @@
       "title": "Keine Termine passen zu „{{query}}“"
     },
     "partialAvailability": "Einige Kalender oder Termine konnten nicht geladen werden. Verfügbare Kalender werden weiterhin angezeigt.",
+    "personalAgenda": "Kalendertermine",
     "recurrence": {
       "addedDates": "Enthält zusätzliche Termine.",
       "changedOccurrences": "Einzelne Termine weichen von der Serie ab.",
@@ -279,6 +282,7 @@
     },
     "refreshing": "Kalendertermine werden aktualisiert",
     "retry": "Erneut versuchen",
+    "roomAgenda": "Termine dieses Raums",
     "roomCalendarUnavailable": "Für diesen Raum ist kein Teamkalender verfügbar. Bitte frag einen Raum-Moderator oder Kalenderadministrator, ob die Einrichtung geprüft werden kann.",
     "roomReminder": {
       "absoluteTrigger": "Dieser Alarm ist auf eine feste UTC-Zeit eingestellt. Eine Matrix-Raumbenachrichtigung kann einer Terminverschiebung daher nicht folgen.",
@@ -299,9 +303,13 @@
       "departedPeople_other": "{{count}} gespeicherte Personen sind nicht mehr im Raum und werden nicht erwähnt. Speichere, um sie aus dieser Raumbenachrichtigung zu entfernen.",
       "description": "Kalender-App-Erinnerungen bleiben beim Termin. Der Raumbot sendet Matrix-Raumnachrichten separat und benötigt dafür die aktuellen Raumberechtigungen.",
       "destination": "Wen im Raum benachrichtigen",
+      "discard": "Änderungen verwerfen",
+      "discardDescription": "Deine Änderungen an den Raumbenachrichtigungen wurden nicht gespeichert.",
+      "discardTitle": "Änderungen an Benachrichtigungen verwerfen?",
       "editCalDavAlarm": "Kalender-App-Alarm bearbeiten",
       "hours_one": "{{count}} Stunde",
       "hours_other": "{{count}} Stunden",
+      "keepEditing": "Weiter bearbeiten",
       "loading": "Erinnerungseinstellungen werden geladen…",
       "localTime": "Ortszeit",
       "membersUnavailable": "Der Kalenderdienst konnte die beigetretenen Raummitglieder nicht laden. Bis dahin lassen sich ausgewählte Personen nicht speichern; „Ganzer Raum“ und „Aus“ funktionieren weiterhin.",
@@ -331,6 +339,7 @@
       "savedTimed": "Gespeichert: Matrix benachrichtigt {{destination}}, wenn die Erinnerung fällig ist.",
       "savedUnsupported": "Diese gespeicherte Matrix-Raumbenachrichtigung kann mit dem aktuellen Kalender-App-Alarm nicht zugestellt werden. Aktualisiere oder entferne den Alarm und richte die Benachrichtigung anschließend erneut ein.",
       "saveError": "Die Einstellungen der Matrix-Raumbenachrichtigung wurden nicht gespeichert. Der Kalender-App-Alarm bleibt unverändert. Prüfe die ausgewählten Personen und die Zeitzone. Wähle eine zukünftige Benachrichtigungszeit und versuche es erneut.",
+      "saveHint": "Speichere jede geänderte Raumbenachrichtigung weiter unten.",
       "saving": "Wird gespeichert…",
       "seconds_one": "{{count}} Sekunde",
       "seconds_other": "{{count}} Sekunden",
@@ -352,6 +361,7 @@
       "timezoneHelp": "Gebiet/Stadt, zum Beispiel Europe/Stockholm. Die Ortszeit gilt in dieser Zeitzone.",
       "unsavedAllDay": "Ungespeicherte Änderung: Matrix benachrichtigt {{destination}} am {{date}} um {{time}} ({{timezone}}).",
       "unsavedOff": "Ungespeicherte Änderung: Beim Speichern wird diese Matrix-Raumnachricht ausgeschaltet.",
+      "unsavedSummary": "Ungespeicherte Änderungen an Raumbenachrichtigungen",
       "unsavedTimed": "Ungespeicherte Änderung: Matrix benachrichtigt {{destination}}, wenn die Erinnerung fällig ist.",
       "unsupportedEventTiming": "Matrix-Raumbenachrichtigungen benötigen eine unterstützte Terminzeit mit Zeitzone.",
       "unsupportedTimezone": "Matrix-Raumbenachrichtigungen können die Zeitzonenregeln dieses Termins nicht auflösen.",
@@ -361,7 +371,6 @@
       "wholeRoom": "Ganzer Raum",
       "wholeRoomPreview": "alle in diesem Raum"
     },
-    "title": "Kalendertermine",
     "unsupportedOccurrenceProjection_one": "Ein Ereignis enthält Wiederholungs- oder Zeitzonenangaben, die die aktuelle Darstellung nicht sicher anzeigen kann.",
     "unsupportedOccurrenceProjection_other": "Einige Ereignisse enthalten Wiederholungs- oder Zeitzonenangaben, die die aktuelle Darstellung nicht sicher anzeigen kann. Betroffene Ereignisse: {{count}}.",
     "unsupportedRangeRecurrence_one": "Die aktuelle Darstellung kann Terminserien mit THISANDFUTURE-Bereichsausnahmen nicht sicher anzeigen. Betroffene Serien: {{count}}.",

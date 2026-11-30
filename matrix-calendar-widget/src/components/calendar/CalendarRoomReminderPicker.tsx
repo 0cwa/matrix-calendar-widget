@@ -54,7 +54,10 @@ import {
   type ReminderDraft,
   type RoomReminderSummary,
 } from './roomReminderModel';
-import { useRoomReminderSettings } from './useRoomReminderSettings';
+import {
+  sameEditableDraft,
+  useRoomReminderSettings,
+} from './useRoomReminderSettings';
 
 const filterMemberOptions = createFilterOptions<CalendarReminderMember>({
   limit: 100,
@@ -88,6 +91,7 @@ export function CalendarRoomReminderPicker({
     summaryLoading,
     summaryError,
     drafts,
+    draftBaselines,
     memberSearchQueries,
     setMemberSearchQueries,
     members,
@@ -100,6 +104,7 @@ export function CalendarRoomReminderPicker({
     updateDraft,
     save,
     removeOrphan,
+    hasUnsavedDrafts,
   } = settings;
   const summary = summarizeRoomReminders(
     summaryLoading,
@@ -118,6 +123,10 @@ export function CalendarRoomReminderPicker({
     const draft =
       drafts[key] ?? createDraft(configuration, members, calendarTimezone);
     const changed = !isSameDraft(draft, configuration, option);
+    const edited = Boolean(
+      draftBaselines[key] &&
+      !sameEditableDraft(draft, draftBaselines[key], option),
+    );
     const departedUserIds = new Set(
       roomMembersUnavailable
         ? draft.departedUserIds
@@ -153,7 +162,7 @@ export function CalendarRoomReminderPicker({
     );
     const status = formatNotificationStatus(t, {
       draft,
-      changed,
+      changed: edited,
       recipients,
       eventTiming,
       allDay: option.requiresAllDaySchedule,
@@ -349,10 +358,10 @@ export function CalendarRoomReminderPicker({
 
             <Stack alignItems="flex-start" spacing={1}>
               <Typography
-                aria-live={changed ? 'off' : 'polite'}
-                color={changed ? 'text.primary' : 'text.secondary'}
+                aria-live={edited ? 'off' : 'polite'}
+                color={edited ? 'text.primary' : 'text.secondary'}
                 data-testid="room-reminder-status"
-                sx={{ fontWeight: changed ? 600 : 400 }}
+                sx={{ fontWeight: edited ? 600 : 400 }}
                 variant="body2"
               >
                 {status}
@@ -462,11 +471,24 @@ export function CalendarRoomReminderPicker({
           data-testid="room-reminder-summary"
           variant="body2"
         >
-          {formatSummary(summary, t)}
+          {hasUnsavedDrafts
+            ? t(
+                'calendarEvents.roomReminder.unsavedSummary',
+                'Unsaved room notification changes',
+              )
+            : formatSummary(summary, t)}
         </Typography>
       )}
       {open && (
         <Stack spacing={1}>
+          {hasUnsavedDrafts && (
+            <Alert severity="info">
+              {t(
+                'calendarEvents.roomReminder.saveHint',
+                'Save each changed room notification below.',
+              )}
+            </Alert>
+          )}
           <Typography color="text.secondary" variant="body2">
             {t(
               'calendarEvents.roomReminder.description',

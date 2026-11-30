@@ -71,6 +71,7 @@ export const WEEKDAYS: CalendarEventWeekday[] = [
 
 export type CalendarEventEditorProps = {
   calendars: Calendar[];
+  preferredCalendarId?: string;
   event?: CalendarEvent;
   occurrence?: {
     recurrenceId: CalendarEventDateTime;
@@ -91,6 +92,7 @@ export type CalendarEventEditorSubmissionIntent =
 
 export function useCalendarEventEditor({
   calendars,
+  preferredCalendarId,
   event,
   onClose,
   onSaved,
@@ -109,6 +111,11 @@ export function useCalendarEventEditor({
   );
   const initialCalendar =
     calendars.find((calendar) => calendar.id === event?.calendarId) ??
+    (!event
+      ? writableCalendars.find(
+          (calendar) => calendar.id === preferredCalendarId,
+        )
+      : undefined) ??
     writableCalendars[0] ??
     calendars[0];
   const [values, setValues] = useState<CalendarEventFormValues | undefined>();

@@ -205,6 +205,298 @@ function createRoomCalendarRepository(
 }
 
 describe('<CalendarEventDetailsDialog />', () => {
+  it('clears draft protection when the selected event changes', async () => {
+    const { repository, roomEvent } = createRoomCalendarRepository({
+      calendarId: 'room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    });
+    const option: CalendarRoomReminderAlarmOption = {
+      eventUid: roomEvent.uid,
+      recurrenceId: null,
+      alarmUid: 'one',
+      timingType: 'timed',
+      supported: true,
+      requiresAllDaySchedule: false,
+      relatedTo: 'start',
+      trigger: {
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 15,
+        seconds: 0,
+        isNegative: true,
+      },
+    };
+    repository.listRoomReminderAlarmOptions.mockResolvedValue([option]);
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <CalendarEventDetailsDialog event={roomEvent} onClose={onClose} />,
+      { wrapper: createWrapper(repository) },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Matrix room notifications' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('combobox', {
+        name: 'Who to notify in this room',
+      }),
+    );
+    await userEvent.click(screen.getByRole('option', { name: 'Whole room' }));
+    expect(
+      screen.getByText('Save each changed room notification below.'),
+    ).toBeVisible();
+    rerender(
+      <CalendarEventDetailsDialog
+        event={{
+          ...roomEvent,
+          id: 'other-event',
+          uid: 'other-event',
+          title: 'Other event',
+        }}
+        onClose={onClose}
+      />,
+    );
+    await screen.findByRole('dialog', { name: 'Other event' });
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(
+      screen.queryByRole('dialog', { name: 'Discard notification changes?' }),
+    ).not.toBeInTheDocument();
+  });
+  it('does not report a departed saved recipient as an unsaved edit', async () => {
+    const { repository, roomEvent } = createRoomCalendarRepository({
+      calendarId: 'room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    });
+    const option: CalendarRoomReminderAlarmOption = {
+      eventUid: roomEvent.uid,
+      recurrenceId: null,
+      alarmUid: 'one',
+      timingType: 'timed',
+      supported: true,
+      requiresAllDaySchedule: false,
+      relatedTo: 'start',
+      trigger: {
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 15,
+        seconds: 0,
+        isNegative: true,
+      },
+    };
+    repository.listRoomReminderAlarmOptions.mockResolvedValue([option]);
+    repository.listRoomReminderConfigurations.mockResolvedValue([
+      {
+        eventUid: roomEvent.uid,
+        recurrenceId: null,
+        alarmUid: 'one',
+        target: {
+          kind: 'users',
+          userIds: ['@alice:example.test', '@departed:example.test'],
+        },
+        allDaySchedule: null,
+        revision: 1,
+      },
+    ]);
+    repository.listRoomReminderRecipients.mockResolvedValue([
+      { userId: '@alice:example.test', displayName: 'Alice' },
+    ]);
+    const onClose = vi.fn();
+    render(<CalendarEventDetailsDialog event={roomEvent} onClose={onClose} />, {
+      wrapper: createWrapper(repository),
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Matrix room notifications' }),
+    );
+    expect(
+      await screen.findByText(/saved recipient\(s\) are no longer joined/),
+    ).toBeVisible();
+    expect(
+      screen.queryByText('Save each changed room notification below.'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('room-reminder-status')).not.toHaveTextContent(
+      /unsaved/i,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('retains a successful save when discarding another notification draft', async () => {
+    const { repository, roomEvent } = createRoomCalendarRepository({
+      calendarId: 'room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    });
+    const option: CalendarRoomReminderAlarmOption = {
+      eventUid: roomEvent.uid,
+      recurrenceId: null,
+      alarmUid: 'one',
+      timingType: 'timed',
+      supported: true,
+      requiresAllDaySchedule: false,
+      relatedTo: 'start',
+      trigger: {
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 15,
+        seconds: 0,
+        isNegative: true,
+      },
+    };
+    repository.listRoomReminderAlarmOptions.mockResolvedValue([
+      option,
+      { ...option, alarmUid: 'two' },
+    ]);
+    repository.enableRoomReminder.mockResolvedValue({
+      eventUid: roomEvent.uid,
+      recurrenceId: null,
+      alarmUid: 'one',
+      target: { kind: 'room' },
+      allDaySchedule: null,
+      revision: 1,
+    });
+    render(<CalendarEventDetailsDialog event={roomEvent} onClose={vi.fn()} />, {
+      wrapper: createWrapper(repository),
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Matrix room notifications' }),
+    );
+    for (const select of await screen.findAllByRole('combobox', {
+      name: 'Who to notify in this room',
+    })) {
+      await userEvent.click(select);
+      await userEvent.click(screen.getByRole('option', { name: 'Whole room' }));
+    }
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Save room notification' })[0],
+    );
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'Save room notification' })[0],
+      ).toBeDisabled(),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Discard changes' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Cancel' }),
+    );
+    const selects = await screen.findAllByRole('combobox', {
+      name: 'Who to notify in this room',
+    });
+    expect(selects[0]).toHaveTextContent('Whole room');
+    expect(selects[1]).toHaveTextContent('Off');
+    expect(
+      screen.queryByText('Save each changed room notification below.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('preserves multiple notification drafts across collapse and guards exits after a failed save', async () => {
+    const { repository, roomEvent } = createRoomCalendarRepository({
+      calendarId: 'room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    });
+    const option: CalendarRoomReminderAlarmOption = {
+      eventUid: roomEvent.uid,
+      recurrenceId: null,
+      alarmUid: 'one',
+      timingType: 'timed',
+      supported: true,
+      requiresAllDaySchedule: false,
+      relatedTo: 'start',
+      trigger: {
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 15,
+        seconds: 0,
+        isNegative: true,
+      },
+    };
+    repository.listRoomReminderAlarmOptions.mockResolvedValue([
+      option,
+      { ...option, alarmUid: 'two' },
+    ]);
+    let rejectSave!: (error: Error) => void;
+    repository.enableRoomReminder.mockImplementation(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    const onClose = vi.fn();
+    render(<CalendarEventDetailsDialog event={roomEvent} onClose={onClose} />, {
+      wrapper: createWrapper(repository),
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Matrix room notifications' }),
+    );
+    const selects = await screen.findAllByRole('combobox', {
+      name: 'Who to notify in this room',
+    });
+    for (const select of selects) {
+      await userEvent.click(select);
+      await userEvent.click(screen.getByRole('option', { name: 'Whole room' }));
+    }
+    expect(
+      screen.getByText('Save each changed room notification below.'),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Close Matrix room notifications' }),
+    );
+    expect(screen.getByText('Unsaved room notification changes')).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Matrix room notifications' }),
+    );
+    for (const select of await screen.findAllByRole('combobox', {
+      name: 'Who to notify in this room',
+    })) {
+      expect(select).toHaveTextContent('Whole room');
+    }
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Save room notification' })[0],
+    );
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole('dialog', { name: 'Discard notification changes?' }),
+    ).not.toBeInTheDocument();
+    rejectSave(new Error('failed'));
+    expect(
+      await screen.findByText(
+        /Matrix room notification settings were not saved/,
+      ),
+    ).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    expect(
+      await screen.findByRole('dialog', {
+        name: 'Discard notification changes?',
+      }),
+    ).toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Discard changes' }),
+    );
+    expect(
+      await screen.findByRole('dialog', { name: 'Edit event' }),
+    ).toBeVisible();
+  });
   it.each([
     ['#123456ff', true],
     [undefined, false],
