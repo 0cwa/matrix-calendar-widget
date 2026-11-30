@@ -255,7 +255,13 @@ export function CalendarPrivateClientDialog({
       });
     } catch (caught) {
       if (operationGeneration.current === requestGeneration) {
-        setError(privateClientError(caught, 'create'));
+        const nextError = privateClientError(caught, 'create');
+        if (nextError === 'permission-denied') {
+          clearOneTimeDetails();
+          setClients(undefined);
+          setConfirmationAppId(undefined);
+        }
+        setError(nextError);
       }
     } finally {
       if (operationGeneration.current === requestGeneration) {

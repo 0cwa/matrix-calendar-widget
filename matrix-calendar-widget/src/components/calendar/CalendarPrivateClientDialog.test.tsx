@@ -157,9 +157,7 @@ describe('<CalendarPrivateClientDialog />', () => {
           listPrivateCalendarClients:
             operation === 'load'
               ? vi.fn().mockRejectedValue(denied)
-              : vi
-                  .fn()
-                  .mockResolvedValue(operation === 'revoke' ? [client] : []),
+              : vi.fn().mockResolvedValue([client]),
           createPrivateCalendarClient: vi.fn().mockRejectedValue(denied),
           revokePrivateCalendarClient: vi.fn().mockRejectedValue(denied),
         },
@@ -186,6 +184,7 @@ describe('<CalendarPrivateClientDialog />', () => {
       expect(
         screen.queryByRole('button', { name: 'Create app access' }),
       ).not.toBeInTheDocument();
+      expect(screen.queryByText('Status: Active')).not.toBeInTheDocument();
       expect(
         screen
           .queryByRole('button', { name: 'Revoke access' })
