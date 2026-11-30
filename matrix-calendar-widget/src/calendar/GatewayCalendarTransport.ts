@@ -22,6 +22,12 @@ export type GatewayCalendarTransportOptions = {
   fetchImpl?: typeof fetch;
 };
 
+export class RoomCalendarBindingMissingError extends CalendarRepositoryError {
+  constructor() {
+    super('request-failed', 'Room calendar binding missing');
+  }
+}
+
 /** Owns gateway URL, authentication-header, and HTTP error handling. */
 export class GatewayCalendarTransport {
   private readonly fetchImpl: typeof fetch;
@@ -87,6 +93,23 @@ export class GatewayCalendarTransport {
         'authentication-required',
         'Calendar gateway authentication is required',
       );
+    }
+
+    if (response.status === 404) {
+      let body: unknown;
+      try {
+        body = await response.clone().json();
+      } catch {
+        // Older gateways may return a generic 404.
+      }
+      if (
+        body &&
+        typeof body === 'object' &&
+        'code' in body &&
+        body.code === 'room-calendar-binding-missing'
+      ) {
+        throw new RoomCalendarBindingMissingError();
+      }
     }
 
     if (response.status === 503) {

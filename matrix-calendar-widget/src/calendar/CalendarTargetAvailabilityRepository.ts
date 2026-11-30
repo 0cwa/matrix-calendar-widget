@@ -36,6 +36,13 @@ export type CalendarListWithAvailability = {
   partialAvailability: boolean;
   canManageCalendarCollections: boolean;
   roomCapabilities?: CalendarRoomCapabilities;
+  roomAvailability?:
+    | 'ready'
+    | 'unconfigured'
+    | 'access-denied'
+    | 'disabled'
+    | 'unavailable'
+    | 'unknown';
 };
 
 export type CalendarEventsWithAvailability = CalendarEventListResult & {
@@ -45,7 +52,9 @@ export type CalendarEventsWithAvailability = CalendarEventListResult & {
 export interface CalendarTargetAvailabilityRepository {
   getRoomCalendarCapabilities(): Promise<CalendarRoomCapabilities | undefined>;
 
-  listCalendarsWithAvailability(): Promise<CalendarListWithAvailability>;
+  listCalendarsWithAvailability(
+    onRoomReady?: (result: CalendarListWithAvailability) => void,
+  ): Promise<CalendarListWithAvailability>;
 
   listEventsWithAvailability(
     calendarIds: CalendarId[],

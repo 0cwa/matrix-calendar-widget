@@ -20,13 +20,15 @@ import {
   CalendarRepository,
   CalendarTimeRange,
 } from '@matrix-calendar-widget/calendar';
-import { renderHook } from '@testing-library/react-hooks';
+import { act, renderHook } from '@testing-library/react-hooks';
 import { PropsWithChildren } from 'react';
 import { vi } from 'vitest';
 import {
   CalendarRepositoryProvider,
   useCalendarRepository,
+  useInvalidateCalendarRepository,
 } from './CalendarRepositoryProvider';
+import type { CalendarListWithAvailability } from './CalendarTargetAvailabilityRepository';
 import {
   useCalendarEvent,
   useCalendarEvents,
@@ -152,6 +154,95 @@ describe('calendar repository hooks', () => {
     });
   });
 
+  it('masks the previous repository on the first render while retaining data on a same-repository refresh', async () => {
+    const oldRoom: CalendarListWithAvailability = {
+      calendars: [calendar],
+      partialAvailability: true,
+      canManageCalendarCollections: true,
+      roomCapabilities: {
+        calendarId: calendar.id,
+        roomId: '!old:example.test',
+        canReadEvents: true,
+        canWriteEvents: true,
+        canManageReminders: true,
+      },
+      roomAvailability: 'ready',
+    };
+    let resolveOldRefresh!: (value: CalendarListWithAvailability) => void;
+    let resolveNew!: (value: CalendarListWithAvailability) => void;
+    const oldRefresh = new Promise<CalendarListWithAvailability>((resolve) => {
+      resolveOldRefresh = resolve;
+    });
+    const newLoad = new Promise<CalendarListWithAvailability>((resolve) => {
+      resolveNew = resolve;
+    });
+    const capableRepository = (
+      listCalendarsWithAvailability: () => Promise<CalendarListWithAvailability>,
+    ) =>
+      Object.assign(createRepository(), {
+        listCalendarsWithAvailability,
+        listEventsWithAvailability: vi.fn(),
+        getRoomCalendarCapabilities: vi.fn(),
+      });
+    const oldRepository = capableRepository(
+      vi.fn().mockResolvedValueOnce(oldRoom).mockReturnValueOnce(oldRefresh),
+    );
+    const newRepository = capableRepository(vi.fn().mockReturnValue(newLoad));
+    let repository = oldRepository;
+    const wrapper = ({ children }: PropsWithChildren<{}>) => (
+      <CalendarRepositoryProvider repository={repository}>
+        {children}
+      </CalendarRepositoryProvider>
+    );
+    const renders: ReturnType<typeof useCalendars>[] = [];
+    const { result, rerender, waitFor } = renderHook(
+      () => {
+        const calendars = useCalendars();
+        renders.push(calendars);
+        return { calendars, invalidate: useInvalidateCalendarRepository() };
+      },
+      { wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.calendars.data).toEqual([calendar]),
+    );
+    act(() => result.current.invalidate());
+    expect(result.current.calendars).toMatchObject({
+      data: [calendar],
+      loading: true,
+      hasCurrentData: true,
+      roomCapabilities: oldRoom.roomCapabilities,
+      roomAvailability: 'ready',
+    });
+
+    repository = newRepository;
+    const firstNewRender = renders.length;
+    rerender();
+    expect(renders[firstNewRender]).toEqual({
+      data: [],
+      loading: true,
+      hasCurrentData: false,
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+    });
+    await act(async () => resolveOldRefresh(oldRoom));
+    expect(result.current.calendars).toEqual(renders[firstNewRender]);
+
+    const newRoom: CalendarListWithAvailability = {
+      calendars: [{ ...calendar, id: 'new', name: 'New room' }],
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+      roomAvailability: 'unconfigured',
+    };
+    await act(async () => resolveNew(newRoom));
+    expect(result.current.calendars).toMatchObject({
+      data: newRoom.calendars,
+      loading: false,
+      hasCurrentData: true,
+      roomAvailability: 'unconfigured',
+    });
+  });
+
   it('reloads event ranges and ignores stale responses', async () => {
     let resolveFirst: ((events: CalendarEvent[]) => void) | undefined;
     let resolveSecond: ((events: CalendarEvent[]) => void) | undefined;
@@ -204,6 +295,38 @@ describe('calendar repository hooks', () => {
       partialAvailability: false,
     });
     expect(listEvents).toHaveBeenNthCalledWith(2, ['team'], secondRange);
+  });
+
+  it('retains current calendars and events during invalidation and clears them on failure', async () => {
+    let rejectRefresh: (error: Error) => void = () => {};
+    const refresh = new Promise<Calendar[]>((_resolve, reject) => {
+      rejectRefresh = reject;
+    });
+    const repository = createRepository({
+      listCalendars: vi
+        .fn()
+        .mockResolvedValueOnce([calendar])
+        .mockReturnValueOnce(refresh),
+      listEvents: vi.fn().mockResolvedValue([event]),
+    });
+    const { result, waitFor } = renderHook(
+      () => ({
+        calendars: useCalendars(),
+        events: useCalendarEvents(['team'], {
+          start: '2026-09-01',
+          end: '2026-10-01',
+        }),
+        invalidate: useInvalidateCalendarRepository(),
+      }),
+      { wrapper: createWrapper(repository) },
+    );
+    await waitFor(() => expect(result.current.events.data).toEqual([event]));
+    act(() => result.current.invalidate());
+    expect(result.current.calendars.data).toEqual([calendar]);
+    expect(result.current.events.data).toEqual([event]);
+    act(() => rejectRefresh(new Error('denied')));
+    await waitFor(() => expect(result.current.calendars.data).toEqual([]));
+    expect(result.current.calendars.hasCurrentData).toBe(false);
   });
 
   it('loads privacy-safe event diagnostics from capable repositories', async () => {

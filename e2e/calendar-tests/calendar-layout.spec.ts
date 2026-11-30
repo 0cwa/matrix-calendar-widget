@@ -317,6 +317,69 @@ test('room visitor sees read-only event controls at a narrow width', async ({
   expect(pageErrors).toEqual([]);
 });
 
+// These states are synthetic UI inputs; they do not test Matrix authorization.
+for (const viewport of [
+  { width: 320, height: 640 },
+  { width: 420, height: 740 },
+]) {
+  for (const [readiness, message] of [
+    ['unconfigured', 'This room does not have a calendar yet.'],
+    ['unknown', 'We couldn’t verify your access to this room’s calendar.'],
+    ['unavailable', 'The room calendar could not be loaded. Try again.'],
+  ] as const) {
+    test(`room ${readiness} status fits at ${viewport.width}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.goto(
+        `/browser-tests/index.html?mode=room-read-only&readiness=${readiness}`,
+      );
+      const status = page.getByRole('status').filter({ hasText: message });
+      await expect(status).toBeVisible();
+      await expect(
+        page.getByText('The room calendar is currently disabled.'),
+      ).toHaveCount(0);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(viewport.width + 1);
+      if (readiness === 'unavailable') {
+        const retry = status.getByRole('button', { name: 'Retry' });
+        await retry.focus();
+        await expect(retry).toBeFocused();
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event('synthetic-calendar-recover'));
+        });
+        await expect(status).toBeVisible();
+        await page.keyboard.press('Enter');
+        await expect(status).toBeHidden();
+        await expect(
+          page.getByRole('button', { name: /Synthetic room planning/ }),
+        ).toBeVisible();
+      }
+    });
+  }
+  test(`room remains readable when personal calendar is unavailable at ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto(
+      '/browser-tests/index.html?mode=room-read-only&readiness=personal-unavailable',
+    );
+    await expect(
+      page.getByText(
+        'Some calendars or events could not be loaded. Available calendars are still shown.',
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /Synthetic room planning/ }),
+    ).toBeVisible();
+    await expect(page.getByText('Read-only', { exact: true })).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(viewport.width + 1);
+  });
+}
+
 test('empty dates keep the toolbar and the create shortcut distinct', async ({
   page,
 }) => {
