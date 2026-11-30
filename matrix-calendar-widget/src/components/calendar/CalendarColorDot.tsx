@@ -56,7 +56,7 @@ export function calendarDisplayName(
 function calendarNameComparisonKey(name: string): string {
   return name
     .replace(
-      /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g,
+      /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2063\u2066-\u2069\ufeff]/g,
       '',
     )
     .normalize('NFC');

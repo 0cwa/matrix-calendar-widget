@@ -38,6 +38,10 @@ describe('calendar display identity', () => {
     expect(calendarDisplayName(separated, [room, separated])).toBe(
       'Café\u200b 🌍 (Personal)',
     );
+    const invisibleSeparator = { id: 'personal', name: 'Café\u2063 🌍' };
+    expect(
+      calendarDisplayName(invisibleSeparator, [room, invisibleSeparator]),
+    ).toBe('Café\u2063 🌍 (Personal)');
     const splitAccent = { id: 'personal', name: 'Cafe\u200b\u0301 🌍' };
     expect(calendarDisplayName(splitAccent, [room, splitAccent])).toBe(
       'Cafe\u200b\u0301 🌍 (Personal)',
