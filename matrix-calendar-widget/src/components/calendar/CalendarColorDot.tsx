@@ -33,7 +33,8 @@ export function calendarDisplayName(
 ): string {
   const ambiguous = calendars.some(
     (other) =>
-      other.name === calendar.name &&
+      calendarNameComparisonKey(other.name) ===
+        calendarNameComparisonKey(calendar.name) &&
       (other.operatorManaged === true) !== (calendar.operatorManaged === true),
   );
   if (!ambiguous) return calendar.name;
@@ -48,6 +49,17 @@ export function calendarDisplayName(
       scope,
     },
   );
+}
+
+// Compare display-equivalent spellings without changing the displayed text.
+// Keep ZWJ/ZWNJ: they can change emoji and script rendering.
+function calendarNameComparisonKey(name: string): string {
+  return name
+    .replace(
+      /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g,
+      '',
+    )
+    .normalize('NFC');
 }
 
 /**

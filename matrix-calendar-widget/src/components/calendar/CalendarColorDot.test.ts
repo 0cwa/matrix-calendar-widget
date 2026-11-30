@@ -29,6 +29,39 @@ describe('calendar display identity', () => {
     );
     expect(calendarDisplayName(room, [room])).toBe('Café 🌍');
   });
+  it('disambiguates canonically equivalent names and invisible separators without altering text', () => {
+    const decomposed = { id: 'personal', name: 'Cafe\u0301 🌍' };
+    expect(calendarDisplayName(decomposed, [room, decomposed])).toBe(
+      'Cafe\u0301 🌍 (Personal)',
+    );
+    const separated = { id: 'personal', name: 'Café\u200b 🌍' };
+    expect(calendarDisplayName(separated, [room, separated])).toBe(
+      'Café\u200b 🌍 (Personal)',
+    );
+    const splitAccent = { id: 'personal', name: 'Cafe\u200b\u0301 🌍' };
+    expect(calendarDisplayName(splitAccent, [room, splitAccent])).toBe(
+      'Cafe\u200b\u0301 🌍 (Personal)',
+    );
+    const isolated = { id: 'personal', name: '\u2068Café 🌍\u2069' };
+    expect(calendarDisplayName(isolated, [room, isolated])).toBe(
+      '\u2068Café 🌍\u2069 (Personal)',
+    );
+  });
+  it('preserves meaningful joiners in comparison and displayed names', () => {
+    const emojiRoom = { id: 'r', name: '👩‍💻', operatorManaged: true };
+    const distinct = { id: 'p', name: '👩💻' };
+    expect(calendarDisplayName(emojiRoom, [emojiRoom, distinct])).toBe('👩‍💻');
+    const matching = { ...distinct, name: '👩‍💻' };
+    expect(calendarDisplayName(matching, [emojiRoom, matching])).toBe(
+      '👩‍💻 (Personal)',
+    );
+    const joined = { id: 'r', name: 'می‌خواهم', operatorManaged: true };
+    const unjoined = { id: 'p', name: 'میخواهم' };
+    expect(calendarDisplayName(joined, [joined, unjoined])).toBe('می‌خواهم');
+    const textHeart = { id: 'r', name: '❤', operatorManaged: true };
+    const emojiHeart = { id: 'p', name: '❤️' };
+    expect(calendarDisplayName(textHeart, [textHeart, emojiHeart])).toBe('❤');
+  });
   it('shows the room identity even when it has no color', () => {
     expect(eventCalendarIdentities([room]).get('room')).toEqual({
       name: 'Café 🌍',
