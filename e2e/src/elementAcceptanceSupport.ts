@@ -815,7 +815,8 @@ export function createElementAcceptanceSupport() {
         }
         const [headingCount, itemCount] = await Promise.all([
           frame
-            .getByRole('heading', { name: 'Calendar events', exact: true })
+            .locator('section[aria-labelledby]:has(> ul[aria-labelledby])')
+            .getByRole('heading')
             .count()
             .catch(() => 0),
           eventRow.count().catch(() => 0),
