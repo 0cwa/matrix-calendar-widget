@@ -226,6 +226,9 @@ export class GatewayCalendarRepository
               this.rememberCalendar('room', {
                 ...calendar,
                 operatorManaged: true,
+                canManagePublicFeed: capabilities.canManagePublicFeed === true,
+                canManagePrivateClients:
+                  capabilities.canManagePrivateClients === true,
               }),
             ),
           );
@@ -1106,6 +1109,14 @@ function validateRoomCapabilities(
     canWriteEvents: value.canWriteEvents,
     canManageReminders:
       'canManageReminders' in value && value.canManageReminders === true,
+    ...('canManagePublicFeed' in value &&
+      typeof value.canManagePublicFeed === 'boolean' && {
+        canManagePublicFeed: value.canManagePublicFeed,
+      }),
+    ...('canManagePrivateClients' in value &&
+      typeof value.canManagePrivateClients === 'boolean' && {
+        canManagePrivateClients: value.canManagePrivateClients,
+      }),
   };
 }
 

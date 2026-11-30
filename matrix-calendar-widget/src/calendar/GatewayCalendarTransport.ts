@@ -19,7 +19,7 @@ import { CalendarRepositoryError } from '@matrix-calendar-widget/calendar';
 export class GatewayHttpError extends CalendarRepositoryError {
   constructor(readonly status: number) {
     super(
-      'request-failed',
+      status === 403 ? 'permission-denied' : 'request-failed',
       `Calendar gateway request failed with status ${status}`,
     );
   }

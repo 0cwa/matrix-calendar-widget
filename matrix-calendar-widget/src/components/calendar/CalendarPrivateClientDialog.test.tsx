@@ -17,6 +17,7 @@
 import {
   Calendar,
   CalendarRepository,
+  CalendarRepositoryError,
   InMemoryCalendarRepository,
 } from '@matrix-calendar-widget/calendar';
 import {
@@ -103,6 +104,94 @@ function contextualDialog(
 }
 
 describe('<CalendarPrivateClientDialog />', () => {
+  it('conceals a displayed secret and client list when revoke is denied', async () => {
+    const client = activeClient(`mcwpc~${'a'.repeat(48)}`, 'personal-one');
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars }),
+      {
+        listPrivateCalendarClients: vi.fn().mockResolvedValue([client]),
+        createPrivateCalendarClient: vi.fn().mockResolvedValue({
+          client,
+          secret: 'one-time-secret',
+          calendarUrl: 'https://example.test/calendar/',
+        }),
+        revokePrivateCalendarClient: vi
+          .fn()
+          .mockRejectedValue(
+            new CalendarRepositoryError('permission-denied', 'denied'),
+          ),
+      },
+    );
+    render(<ControlledDialog />, { wrapper: createWrapper(repository) });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Create app access' }),
+    );
+    expect(
+      await screen.findByDisplayValue('one-time-secret'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Revoke', exact: true })[0],
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }));
+    expect(
+      await screen.findByText(
+        'Calendar app access could not be verified for this calendar.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByDisplayValue('one-time-secret'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Revoke access' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Status: Active')).not.toBeInTheDocument();
+  });
+  it.each(['load', 'create', 'revoke'] as const)(
+    'does not offer retry after permission is denied during %s',
+    async (operation) => {
+      const denied = new CalendarRepositoryError('permission-denied', 'denied');
+      const client = activeClient(`mcwpc~${'a'.repeat(48)}`, 'personal-one');
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({ calendars }),
+        {
+          listPrivateCalendarClients:
+            operation === 'load'
+              ? vi.fn().mockRejectedValue(denied)
+              : vi.fn().mockResolvedValue([client]),
+          createPrivateCalendarClient: vi.fn().mockRejectedValue(denied),
+          revokePrivateCalendarClient: vi.fn().mockRejectedValue(denied),
+        },
+      );
+      render(<ControlledDialog />, { wrapper: createWrapper(repository) });
+      if (operation === 'create') {
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Create app access' }),
+        );
+      } else if (operation === 'revoke') {
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Revoke', exact: true }),
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }));
+      }
+      expect(
+        await screen.findByText(
+          'Calendar app access could not be verified for this calendar.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Try again' }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Create app access' }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText('Status: Active')).not.toBeInTheDocument();
+      expect(
+        screen
+          .queryByRole('button', { name: 'Revoke access' })
+          ?.hasAttribute('disabled') ?? true,
+      ).toBe(true);
+    },
+  );
   it('summarizes the sole calendar instead of presenting a redundant selector', async () => {
     const repository = Object.assign(
       new InMemoryCalendarRepository({ calendars: [calendars[0]] }),

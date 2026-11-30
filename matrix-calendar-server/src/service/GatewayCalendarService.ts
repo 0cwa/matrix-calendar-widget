@@ -39,6 +39,8 @@ import { IUserContext } from '../model/IUserContext';
 import { GatewayAccessService } from './GatewayAccessService';
 import { MatrixCalendarAuthorizationFactory } from './MatrixCalendarAuthorization';
 import { RoomCalendarCalDavAccess } from './RoomCalendarCalDavAccess';
+import { PrivateCalendarClientService } from './private-client/PrivateCalendarClientService';
+import { PublicCalendarFeedService } from './public-feed/PublicCalendarFeedService';
 
 import { runCalDav } from '../controller/runGatewayCalDav';
 
@@ -52,6 +54,8 @@ export class GatewayCalendarService {
     @Inject(ModuleProviderToken.ROOM_CALENDAR_CALDAV_ACCESS)
     private readonly roomCalendarCalDavAccess: RoomCalendarCalDavAccess,
     private readonly gatewayAccessService: GatewayAccessService,
+    @Optional() private readonly publicFeed?: PublicCalendarFeedService,
+    @Optional() private readonly privateClient?: PrivateCalendarClientService,
     @Optional() private readonly matrixClient?: MatrixClient,
   ) {}
   async listCalendars(
@@ -115,16 +119,28 @@ export class GatewayCalendarService {
         credentialProvider,
       ).discover();
 
-      return result.calendars.map(
-        (calendar) =>
-          new CalendarGatewayCalendarDto(
+      return Promise.all(
+        result.calendars.map(async (calendar) => {
+          const target = {
+            target: 'personal' as const,
+            calendarId: calendar.href,
+          };
+          const [publicFeed, privateClient] = await Promise.all([
+            this.publicFeed?.canManageTarget(userContext, undefined, target),
+            this.privateClient?.canManageTarget(userContext, undefined, target),
+          ]);
+          return new CalendarGatewayCalendarDto(
             calendar.href,
             calendar.displayName ?? calendar.href,
             calendar.color,
             calendar.readOnly,
             calendar.description,
             calendar.components,
-          ),
+            undefined,
+            publicFeed,
+            privateClient,
+          );
+        }),
       );
     });
   }

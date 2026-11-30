@@ -42,6 +42,8 @@ describe('room calendar name', () => {
     {
       authorizeRoomCalendarTarget: authorize,
     } as unknown as GatewayAccessService,
+    undefined,
+    undefined,
     { getRoomStateEvent: lookup } as unknown as MatrixClient,
   );
   beforeEach(() => {
@@ -97,6 +99,8 @@ describe('room calendar name', () => {
       {} as MatrixOpenIdCalDavCredentialProviderFactory,
       {} as RoomCalendarCalDavAccess,
       access,
+      undefined,
+      undefined,
       { getRoomStateEvent: lookup } as unknown as MatrixClient,
     );
     await expect(

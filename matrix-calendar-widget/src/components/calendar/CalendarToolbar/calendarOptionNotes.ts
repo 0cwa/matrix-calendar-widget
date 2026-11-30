@@ -58,7 +58,7 @@ export function calendarOptionNotes(
     return [
       t(
         'calendars.optionNotes.readOnlyRoomCalendar',
-        'You can’t create events or change the room calendar here. Ask a room moderator or your server administrator about your permissions.',
+        'The room calendar is read-only for you.',
       ),
     ];
   }
@@ -67,7 +67,7 @@ export function calendarOptionNotes(
     notes.push(
       t(
         'calendars.optionNotes.cannotCreateEvents',
-        'You can’t create events here. Ask a room moderator or your server administrator about your permission.',
+        'You can’t create events here.',
       ),
     );
   }
@@ -81,7 +81,7 @@ export function calendarOptionNotes(
           )
         : t(
             'calendars.optionNotes.roomCalendar',
-            'The room calendar can’t be renamed, restyled or deleted here. Ask your server administrator.',
+            'The room calendar can’t be renamed, restyled or deleted here.',
           ),
     );
   }

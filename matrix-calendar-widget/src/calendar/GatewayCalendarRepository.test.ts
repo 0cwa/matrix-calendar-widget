@@ -524,7 +524,13 @@ describe('GatewayCalendarRepository', () => {
     expect(calendarResult).toEqual({
       calendars: [
         { ...personalCalendar, id: personalPublicId },
-        { ...roomCalendar, id: roomPublicId, operatorManaged: true },
+        {
+          ...roomCalendar,
+          id: roomPublicId,
+          operatorManaged: true,
+          canManagePublicFeed: false,
+          canManagePrivateClients: false,
+        },
       ],
       partialAvailability: false,
       canManageCalendarCollections: true,
@@ -991,6 +997,104 @@ describe('GatewayCalendarRepository', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     },
   );
+
+  it.each([{}, { canManagePublicFeed: 'true', canManagePrivateClients: 1 }])(
+    'accepts older or malformed management hints without granting capabilities: %s',
+    async (hints) => {
+      const roomId = '!team:example.test';
+      const repository = new GatewayCalendarRepository({
+        baseUrl: 'https://widget-api.example.test',
+        roomId,
+        getAuthorizationHeader: async () => 'MX-Identity delegated',
+        fetchImpl: mockFetch(
+          jsonResponse([]),
+          jsonResponse({
+            roomId,
+            roomCalendar: {
+              calendarId,
+              canReadEvents: true,
+              canWriteEvents: true,
+              ...hints,
+            },
+          }),
+          jsonResponse([
+            {
+              id: calendarId,
+              name: 'Room',
+              readOnly: false,
+              supportedComponents: ['VEVENT'],
+            },
+          ]),
+        ),
+      });
+      const result = await repository.listCalendarsWithAvailability();
+      expect(result.calendars[0]).toMatchObject({
+        canManagePublicFeed: false,
+        canManagePrivateClients: false,
+      });
+    },
+  );
+
+  it('keeps the previous consumer capability parsing unchanged for additive gateway fields', () => {
+    // Snapshot of the previous consumer's projection of validated context fields.
+    const legacyParse = (value: {
+      calendarId: string;
+      canReadEvents: boolean;
+      canWriteEvents: boolean;
+      canManageReminders?: boolean;
+    }) => ({
+      calendarId: value.calendarId,
+      canReadEvents: value.canReadEvents,
+      canWriteEvents: value.canWriteEvents,
+      canManageReminders: value.canManageReminders === true,
+    });
+    const legacy = {
+      calendarId,
+      canReadEvents: true,
+      canWriteEvents: false,
+      canManageReminders: true,
+    };
+    const newGateway = {
+      ...legacy,
+      canManagePublicFeed: true,
+      canManagePrivateClients: false,
+    };
+    expect(legacyParse(JSON.parse(JSON.stringify(newGateway)))).toEqual(
+      legacyParse(legacy),
+    );
+    expect(legacyParse(newGateway)).toEqual(legacy);
+  });
+
+  it('retains personal management hints when the room binding is missing', async () => {
+    const personal = {
+      id: calendarId,
+      name: 'Personal',
+      readOnly: false,
+      supportedComponents: ['VEVENT'],
+      canManagePublicFeed: true,
+      canManagePrivateClients: true,
+    };
+    const repository = new GatewayCalendarRepository({
+      baseUrl: 'https://widget-api.example.test',
+      roomId: '!team:example.test',
+      getAuthorizationHeader: async () => 'MX-Identity delegated',
+      fetchImpl: mockFetch(
+        jsonResponse([personal]),
+        new Response(
+          JSON.stringify({ code: 'room-calendar-binding-missing' }),
+          { status: 404 },
+        ),
+      ),
+    });
+    await expect(
+      repository.listCalendarsWithAvailability(),
+    ).resolves.toMatchObject({
+      roomAvailability: 'unconfigured',
+      calendars: [
+        { ...personal, id: publicCalendarId('personal', calendarId) },
+      ],
+    });
+  });
 
   it('reports an explicit missing binding as unconfigured', async () => {
     const repository = new GatewayCalendarRepository({

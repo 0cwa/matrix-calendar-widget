@@ -126,7 +126,12 @@ export function CalendarToolbar({
   // These checks only decide what to offer. The server authorizes each action.
   const canChangeCalendars =
     !calendars.loading && writableCollectionCalendars.length > 0;
-  const canShareCalendars = !calendars.loading && calendars.data.length > 0;
+  const publicFeedCalendars = calendars.data.filter(
+    (calendar) => calendar.canManagePublicFeed === true,
+  );
+  const privateClientCalendars = calendars.data.filter(
+    (calendar) => calendar.canManagePrivateClients === true,
+  );
   const showCreate = calendars.loading || writableCalendars.length > 0;
   const showReadOnly = !showCreate && calendars.data.length > 0;
 
@@ -258,7 +263,9 @@ export function CalendarToolbar({
                   : []),
               ],
               [
-                ...(canShareCalendars && supportsPublicFeeds
+                ...(!calendars.loading &&
+                publicFeedCalendars.length > 0 &&
+                supportsPublicFeeds
                   ? [
                       {
                         label: t(
@@ -270,7 +277,9 @@ export function CalendarToolbar({
                       },
                     ]
                   : []),
-                ...(canShareCalendars && supportsPrivateClients
+                ...(!calendars.loading &&
+                privateClientCalendars.length > 0 &&
+                supportsPrivateClients
                   ? [
                       {
                         label: t(
@@ -331,7 +340,7 @@ export function CalendarToolbar({
 
       {supportsPublicFeeds && (
         <CalendarPublicFeedDialog
-          calendars={calendars.data}
+          calendars={publicFeedCalendars}
           onClose={() => setPublicFeedOpen(false)}
           open={publicFeedOpen}
         />
@@ -339,7 +348,7 @@ export function CalendarToolbar({
 
       {supportsPrivateClients && (
         <CalendarPrivateClientDialog
-          calendars={calendars.data}
+          calendars={privateClientCalendars}
           onClose={() => setPrivateClientOpen(false)}
           onStaleClientCleanupFailed={reportPrivateClientRecovery}
           open={privateClientOpen}

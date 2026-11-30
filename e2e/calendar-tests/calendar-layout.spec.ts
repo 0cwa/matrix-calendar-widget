@@ -263,7 +263,7 @@ test('room visitor sees read-only event controls at a narrow width', async ({
   );
   await expectRoomCalendarOptions(
     page,
-    /You can’t create events or change the room calendar here/,
+    /The room calendar is read-only for you/,
   );
 
   const event = page.getByRole('button', { name: /Synthetic room planning/ });

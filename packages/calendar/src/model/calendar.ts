@@ -338,6 +338,9 @@ export type Calendar = {
   readOnly?: boolean;
   /** The collection itself is provisioned and managed outside the widget. */
   operatorManaged?: boolean;
+  /** Presentation hints only; the gateway authorizes every action. */
+  canManagePublicFeed?: boolean;
+  canManagePrivateClients?: boolean;
   /** Component types advertised by CalDAV, when the server reports them. */
   supportedComponents?: string[];
 };

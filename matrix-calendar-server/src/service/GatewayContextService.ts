@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { IAppConfiguration } from '../IAppConfiguration';
 import { ModuleProviderToken } from '../ModuleProviderToken';
 import {
@@ -24,6 +24,8 @@ import {
 import { IUserContext } from '../model/IUserContext';
 import { GatewayAccessService } from './GatewayAccessService';
 import { MatrixCalendarAuthorizationFactory } from './MatrixCalendarAuthorization';
+import { PrivateCalendarClientService } from './private-client/PrivateCalendarClientService';
+import { PublicCalendarFeedService } from './public-feed/PublicCalendarFeedService';
 
 @Injectable()
 export class GatewayContextService {
@@ -32,6 +34,8 @@ export class GatewayContextService {
     private readonly appConfig: IAppConfiguration,
     private readonly authorizationFactory: MatrixCalendarAuthorizationFactory,
     private readonly gatewayAccessService: GatewayAccessService,
+    @Optional() private readonly publicFeed?: PublicCalendarFeedService,
+    @Optional() private readonly privateClient?: PrivateCalendarClientService,
   ) {}
 
   async getContext(
@@ -42,38 +46,68 @@ export class GatewayContextService {
       return new CalendarGatewayContextDto(userContext.userId);
     }
 
+    const authorization = this.authorizationFactory.forRoom(
+      userContext.userId,
+      roomId,
+      true,
+    );
     const roomTarget =
       await this.gatewayAccessService.authorizeRoomCalendarTarget(
         userContext,
         roomId,
         undefined,
         { action: 'list-calendars' },
+        authorization,
       );
-    const authorization = this.authorizationFactory.forRoom(
-      userContext.userId,
-      roomTarget.roomId,
-    );
     const canReadEvents =
       this.appConfig.room_calendar_access_enabled === true &&
       (await authorization.isAllowed({
         action: 'read-events',
         calendarId: roomTarget.calendarId,
       }));
-    const canWriteEvents =
+    const target = {
+      target: 'room' as const,
+      roomId: roomTarget.roomId,
+      calendarId: roomTarget.calendarId,
+    };
+    const [canWriteEvents, canManageCalendars] = await Promise.all([
       canReadEvents &&
-      this.appConfig.room_calendar_event_writes_enabled === true &&
-      (await authorization.isAllowed({
-        action: 'create-event',
-        calendarId: roomTarget.calendarId,
-      }));
+        this.appConfig.room_calendar_event_writes_enabled === true &&
+        authorization.isAllowed({
+          action: 'create-event',
+          calendarId: roomTarget.calendarId,
+        }),
+      canReadEvents &&
+        ((this.appConfig.room_reminder_configuration_enabled === true &&
+          Boolean(this.appConfig.reminder_database_url)) ||
+          (Boolean(this.publicFeed) &&
+            this.appConfig.public_calendar_feed_enabled === true) ||
+          (Boolean(this.privateClient) &&
+            this.appConfig.private_calendar_clients_enabled === true &&
+            this.appConfig.room_calendar_event_writes_enabled === true)) &&
+        authorization.isAllowed({
+          action: 'manage-calendar',
+          calendarId: roomTarget.calendarId,
+        }),
+    ]);
     const canManageReminders =
-      this.appConfig.room_calendar_access_enabled === true &&
       this.appConfig.room_reminder_configuration_enabled === true &&
       Boolean(this.appConfig.reminder_database_url) &&
-      (await this.authorizationFactory.canManageCalendars(
-        userContext.userId,
-        roomTarget.roomId,
-      ));
+      canManageCalendars;
+    const [canManagePublicFeed, canManagePrivateClients] = await Promise.all([
+      this.publicFeed?.canManageTarget(
+        userContext,
+        undefined,
+        target,
+        canManageCalendars,
+      ),
+      this.privateClient?.canManageTarget(
+        userContext,
+        undefined,
+        target,
+        canManageCalendars,
+      ),
+    ]);
 
     return new CalendarGatewayContextDto(
       userContext.userId,
@@ -83,6 +117,8 @@ export class GatewayContextService {
         canReadEvents,
         canWriteEvents,
         canManageReminders,
+        canManagePublicFeed,
+        canManagePrivateClients,
       ),
     );
   }

@@ -36,7 +36,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CalendarPublicFeedPublication,
@@ -71,10 +71,26 @@ export function CalendarPublicFeedDialog({
   const [confirmed, setConfirmed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string>();
+  const [denied, setDenied] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const generation = useRef(0);
   const selectedCalendar = calendars.find(
     (calendar) => calendar.id === calendarId,
   );
+  const hasSelectedCalendar = Boolean(selectedCalendar);
+  useLayoutEffect(() => {
+    generation.current += 1;
+    setPublication(undefined);
+    setBusy(false);
+    setLoading(false);
+    setCopied(false);
+    setConfirmed(false);
+    setError(undefined);
+    setDenied(false);
+    return () => {
+      generation.current += 1;
+    };
+  }, [calendarId, hasSelectedCalendar, open, feedRepository]);
   const supportedComponents = selectedCalendar?.supportedComponents;
   const advertisesAdditionalComponents =
     supportedComponents !== undefined &&
@@ -88,9 +104,11 @@ export function CalendarPublicFeedDialog({
   }, [calendarId, calendars]);
 
   useEffect(() => {
-    if (!open || !feedRepository || !calendarId) return;
+    if (!open || !feedRepository || !calendarId || !hasSelectedCalendar) return;
 
     let current = true;
+    const requestGeneration = generation.current;
+    const isCurrent = () => current && generation.current === requestGeneration;
     setLoading(true);
     setPublication(undefined);
     setError(undefined);
@@ -99,39 +117,66 @@ export function CalendarPublicFeedDialog({
     void feedRepository
       .getPublicCalendarFeedPublication(calendarId)
       .then((result) => {
-        if (current) setPublication(result);
+        if (isCurrent()) setPublication(result);
         return result;
       })
-      .catch(() => {
-        if (current) {
+      .catch((caught: unknown) => {
+        if (isCurrent()) {
+          const isDenied =
+            caught instanceof CalendarRepositoryError &&
+            caught.code === 'permission-denied';
+          setDenied(isDenied);
           setPublication(undefined);
           setError(
-            t(
-              'calendarPublicFeed.loadFailed',
-              'Could not load public feed settings. Check your connection and your permission to manage this calendar, then try again.',
-            ),
+            isDenied
+              ? t(
+                  'calendarPublicFeed.managementDenied',
+                  'You need calendar management permission to manage this public feed. Ask a room moderator or server administrator.',
+                )
+              : t(
+                  'calendarPublicFeed.loadFailed',
+                  'Could not load public feed settings. Check your connection and your permission to manage this calendar, then try again.',
+                ),
           );
         }
       })
       .finally(() => {
-        if (current) setLoading(false);
+        if (isCurrent()) setLoading(false);
       });
 
     return () => {
       current = false;
     };
-  }, [calendarId, feedRepository, loadAttempt, open, t]);
+  }, [calendarId, feedRepository, loadAttempt, open, t, hasSelectedCalendar]);
 
   const publish = async () => {
     if (!feedRepository || !calendarId || !confirmed) return;
+    const requestGeneration = generation.current;
     setBusy(true);
     setError(undefined);
     try {
-      setPublication(
-        await feedRepository.publishPublicCalendarFeed(calendarId, true),
+      const result = await feedRepository.publishPublicCalendarFeed(
+        calendarId,
+        true,
       );
+      if (generation.current !== requestGeneration) return;
+      setPublication(result);
       setConfirmed(false);
     } catch (error) {
+      if (generation.current !== requestGeneration) return;
+      if (
+        error instanceof CalendarRepositoryError &&
+        error.code === 'permission-denied'
+      ) {
+        setDenied(true);
+        setError(
+          t(
+            'calendarPublicFeed.managementDenied',
+            'You need calendar management permission to manage this public feed. Ask a room moderator or server administrator.',
+          ),
+        );
+        return;
+      }
       setError(
         error instanceof CalendarRepositoryError &&
           error.code === 'unsupported-calendar-components'
@@ -145,21 +190,37 @@ export function CalendarPublicFeedDialog({
             ),
       );
     } finally {
-      setBusy(false);
+      if (generation.current === requestGeneration) setBusy(false);
     }
   };
 
   const unpublish = async () => {
     if (!feedRepository || !calendarId) return;
+    const requestGeneration = generation.current;
     setBusy(true);
     setError(undefined);
     try {
-      setPublication(
-        await feedRepository.unpublishPublicCalendarFeed(calendarId),
-      );
+      const result =
+        await feedRepository.unpublishPublicCalendarFeed(calendarId);
+      if (generation.current !== requestGeneration) return;
+      setPublication(result);
       setConfirmed(false);
       setCopied(false);
-    } catch {
+    } catch (error) {
+      if (generation.current !== requestGeneration) return;
+      if (
+        error instanceof CalendarRepositoryError &&
+        error.code === 'permission-denied'
+      ) {
+        setDenied(true);
+        setError(
+          t(
+            'calendarPublicFeed.managementDenied',
+            'You need calendar management permission to manage this public feed. Ask a room moderator or server administrator.',
+          ),
+        );
+        return;
+      }
       setError(
         t(
           'calendarPublicFeed.unpublishFailed',
@@ -167,16 +228,18 @@ export function CalendarPublicFeedDialog({
         ),
       );
     } finally {
-      setBusy(false);
+      if (generation.current === requestGeneration) setBusy(false);
     }
   };
 
   const copyUrl = async () => {
     if (!publication?.url) return;
+    const requestGeneration = generation.current;
     try {
       await navigator.clipboard.writeText(publication.url);
-      setCopied(true);
+      if (generation.current === requestGeneration) setCopied(true);
     } catch {
+      if (generation.current !== requestGeneration) return;
       setError(
         t(
           'calendarPublicFeed.copyFailed',
@@ -221,7 +284,7 @@ export function CalendarPublicFeedDialog({
                 setCopied(false);
                 setCalendarId(event.target.value as CalendarId);
               }}
-              value={calendarId}
+              value={hasSelectedCalendar ? calendarId : ''}
             >
               {calendars.map((calendar) => (
                 <MenuItem key={calendar.id} value={calendar.id}>
@@ -248,14 +311,19 @@ export function CalendarPublicFeedDialog({
           )}
 
           {error && <Alert severity="error">{error}</Alert>}
-          {error && !publication && !loading && (
-            <Button
-              onClick={() => setLoadAttempt((attempt) => attempt + 1)}
-              variant="outlined"
-            >
-              {t('calendarPublicFeed.retry', 'Try again')}
-            </Button>
-          )}
+          {error &&
+            !denied &&
+            !publication &&
+            !loading &&
+            selectedCalendar &&
+            open && (
+              <Button
+                onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+                variant="outlined"
+              >
+                {t('calendarPublicFeed.retry', 'Try again')}
+              </Button>
+            )}
           {loading && (
             <Typography aria-live="polite" role="status">
               {t('calendarPublicFeed.loading', 'Loading feed settings…')}

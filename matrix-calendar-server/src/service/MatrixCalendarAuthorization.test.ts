@@ -57,6 +57,34 @@ describe('MatrixCalendarAuthorizationFactory', () => {
     ).resolves.toBe(true);
   });
 
+  it('shares membership and power lookups within one authorization, but not across requests', async () => {
+    setPowerLevels({ users: { [userId]: 100 }, state_default: 50 });
+    authorization = new MatrixCalendarAuthorizationFactory(
+      instance(matrixClientMock),
+    ).forRoom(userId, roomId, true);
+    await authorization.isAllowed({ action: 'list-calendars' });
+    await Promise.all([
+      authorization.isAllowed({ action: 'create-event', calendarId: 'team' }),
+      authorization.isAllowed({
+        action: 'manage-calendar',
+        calendarId: 'team',
+      }),
+    ]);
+    verify(matrixClientMock.getJoinedRoomMembers(roomId)).once();
+    verify(
+      matrixClientMock.getRoomStateEvent(
+        roomId,
+        StateEventName.M_ROOM_POWER_LEVELS_EVENT,
+        '',
+      ),
+    ).once();
+    verify(matrixClientMock.getRoomState(roomId)).never();
+    await new MatrixCalendarAuthorizationFactory(instance(matrixClientMock))
+      .forRoom(userId, roomId)
+      .isAllowed({ action: 'list-calendars' });
+    verify(matrixClientMock.getJoinedRoomMembers(roomId)).twice();
+  });
+
   it('denies all actions to users who are not joined', async () => {
     when(matrixClientMock.getJoinedRoomMembers(roomId)).thenResolve([
       '@someone-else:example.test',

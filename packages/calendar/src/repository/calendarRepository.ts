@@ -62,6 +62,7 @@ export type CalendarRepositoryErrorCode =
   | 'event-conflict'
   | 'unsupported-calendar-components'
   | 'unsupported-patch'
+  | 'permission-denied'
   | 'authentication-required'
   | 'capability-unavailable'
   | 'private-client-capacity-reached'

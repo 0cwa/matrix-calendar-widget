@@ -102,6 +102,41 @@ export class PrivateCalendarClientService {
     }
   }
 
+  async canManageTarget(
+    userContext: IUserContext,
+    _credential: IMatrixOpenIdCredential | undefined,
+    target: PrivateCalendarClientTarget,
+    roomManageAllowed?: boolean,
+  ): Promise<boolean> {
+    try {
+      this.assertEnabled();
+      const radicaleUrl = this.appConfig.radicale_url;
+      if (!radicaleUrl) return false;
+      const base = parseRadicaleBaseUrl(radicaleUrl);
+      if (target.target === 'room') {
+        if (
+          !this.appConfig.room_calendar_access_enabled ||
+          !this.appConfig.room_calendar_event_writes_enabled
+        )
+          return false;
+        if (roomManageAllowed !== undefined) return roomManageAllowed;
+        return await this.authorizationFactory.canManageCalendars(
+          userContext.userId,
+          target.roomId,
+        );
+      }
+      if (!parseMatrixUserId(userContext.userId)) return false;
+      validatePersonalCollectionUrl(
+        base,
+        target.calendarId,
+        userContext.userId,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async create(
     userContext: IUserContext,
     openIdCredential: IMatrixOpenIdCredential | undefined,

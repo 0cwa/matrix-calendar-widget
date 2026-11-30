@@ -29,16 +29,30 @@ export class CalendarGatewayRoomCapabilityDto {
   @IsBoolean()
   canManageReminders: boolean;
 
+  @IsOptional()
+  @IsBoolean()
+  canManagePublicFeed?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  canManagePrivateClients?: boolean;
+
   constructor(
     calendarId: string,
     canReadEvents: boolean,
     canWriteEvents: boolean,
     canManageReminders: boolean,
+    canManagePublicFeed?: boolean,
+    canManagePrivateClients?: boolean,
   ) {
     this.calendarId = calendarId;
     this.canReadEvents = canReadEvents;
     this.canWriteEvents = canWriteEvents;
     this.canManageReminders = canManageReminders;
+    if (canManagePublicFeed !== undefined)
+      this.canManagePublicFeed = canManagePublicFeed;
+    if (canManagePrivateClients !== undefined)
+      this.canManagePrivateClients = canManagePrivateClients;
   }
 }
 

@@ -421,6 +421,7 @@
     "loading": "Loading app access…",
     "oneTimeWarning": "Save these app-specific details now. The password is shown only once. Store it in your calendar app’s credential manager; never use your Matrix password.",
     "password": "App password",
+    "permissionUnverified": "Calendar app access could not be verified for this calendar.",
     "retry": "Try again",
     "revoke": "Revoke",
     "revokeConfirm": "Revoke access created {{date}} for “{{calendar}}”? Future sync will stop. Copies already downloaded to the app cannot be removed.",
@@ -452,6 +453,7 @@
     "intro": "Publish a link that calendar apps can subscribe to. Subscribers can read events but cannot change them. For a room calendar, publishing needs calendar management permission; ask a room moderator or your server administrator about it.",
     "loadFailed": "Could not load public feed settings. Check your connection and your permission to manage this calendar, then try again.",
     "loading": "Loading feed settings…",
+    "managementDenied": "You need calendar management permission to manage this public feed. Ask a room moderator or server administrator.",
     "publicWarning": "Anyone with the link can read every event in this calendar. The feed is not limited to Matrix room members. Unpublishing blocks future requests but cannot retract copies already downloaded.",
     "publish": "Publish feed",
     "publishFailed": "Could not publish this calendar. Check your permissions and try again.",
@@ -501,13 +503,13 @@
       "title": "Edit calendar description"
     },
     "optionNotes": {
-      "cannotCreateEvents": "You can’t create events here. Ask a room moderator or your server administrator about your permission.",
+      "cannotCreateEvents": "You can’t create events here.",
       "loadFailed": "Calendars could not be loaded. Reopen the widget to try again.",
       "loading": "Loading calendars…",
       "managersOnly": "Only calendar managers can change or delete these calendars.",
       "noCalendars": "No calendar is available here. Ask a room moderator or your server administrator.",
-      "readOnlyRoomCalendar": "You can’t create events or change the room calendar here. Ask a room moderator or your server administrator about your permissions.",
-      "roomCalendar": "The room calendar can’t be renamed, restyled or deleted here. Ask your server administrator."
+      "readOnlyRoomCalendar": "The room calendar is read-only for you.",
+      "roomCalendar": "The room calendar can’t be renamed, restyled or deleted here."
     },
     "options": "Calendar options",
     "readOnlyCue": "Read-only",

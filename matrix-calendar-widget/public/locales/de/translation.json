@@ -421,6 +421,7 @@
     "loading": "App-Zugriffe werden geladen…",
     "oneTimeWarning": "Speichere diese App-spezifischen Angaben jetzt. Das Passwort wird nur einmal angezeigt. Speichere es im Anmeldedatenmanager deiner Kalender-App; verwende niemals dein Matrix-Passwort.",
     "password": "App-Passwort",
+    "permissionUnverified": "Der Kalender-App-Zugriff konnte für diesen Kalender nicht überprüft werden.",
     "retry": "Erneut versuchen",
     "revoke": "Widerrufen",
     "revokeConfirm": "Den am {{date}} für „{{calendar}}“ erstellten Zugriff widerrufen? Diese App erhält keine künftigen Änderungen mehr. Bereits heruntergeladene Kopien können nicht aus der App entfernt werden.",
@@ -452,6 +453,7 @@
     "intro": "Veröffentliche einen Link, den Kalender-Apps abonnieren können. Abonnierende können Termine lesen, aber nicht ändern. Bei einem Raumkalender braucht das Veröffentlichen die Berechtigung zur Kalenderverwaltung; frage dazu die Raummoderation oder die Serveradministration.",
     "loadFailed": "Die Einstellungen für den öffentlichen Feed konnten nicht geladen werden. Prüfe deine Verbindung und deine Berechtigung, diesen Kalender zu verwalten, und versuche es erneut.",
     "loading": "Feed-Einstellungen werden geladen…",
+    "managementDenied": "Du brauchst die Berechtigung zur Kalenderverwaltung, um diesen öffentlichen Feed zu verwalten. Frage die Raummoderation oder die Serveradministration.",
     "publicWarning": "Alle, die den Link haben, können alle Termine in diesem Kalender lesen. Der Feed ist nicht auf Mitglieder des Matrix-Raums beschränkt. Das Aufheben der Veröffentlichung blockiert zukünftige Abrufe, kann aber bereits heruntergeladene Kopien nicht zurückrufen.",
     "publish": "Feed veröffentlichen",
     "publishFailed": "Dieser Kalender konnte nicht veröffentlicht werden. Prüfe deine Berechtigungen und versuche es erneut.",
@@ -501,13 +503,13 @@
       "title": "Kalenderbeschreibung bearbeiten"
     },
     "optionNotes": {
-      "cannotCreateEvents": "Du kannst hier keine Termine erstellen. Frage die Raummoderation oder die Serveradministration nach deiner Berechtigung.",
+      "cannotCreateEvents": "Du kannst hier keine Termine erstellen.",
       "loadFailed": "Die Kalender konnten nicht geladen werden. Öffne das Widget erneut, um es noch einmal zu versuchen.",
       "loading": "Kalender werden geladen…",
       "managersOnly": "Nur Personen mit Verwaltungsrechten können diese Kalender ändern oder löschen.",
       "noCalendars": "Hier ist kein Kalender verfügbar. Frage die Raummoderation oder die Serveradministration.",
-      "readOnlyRoomCalendar": "Du kannst hier keine Termine erstellen oder den Raumkalender ändern. Frage die Raummoderation oder die Serveradministration nach deinen Berechtigungen.",
-      "roomCalendar": "Der Raumkalender kann hier weder umbenannt noch farblich geändert oder gelöscht werden. Frage die Serveradministration."
+      "readOnlyRoomCalendar": "Der Raumkalender ist für dich schreibgeschützt.",
+      "roomCalendar": "Der Raumkalender kann hier weder umbenannt noch farblich geändert oder gelöscht werden."
     },
     "options": "Kalenderoptionen",
     "readOnlyCue": "Schreibgeschützt",

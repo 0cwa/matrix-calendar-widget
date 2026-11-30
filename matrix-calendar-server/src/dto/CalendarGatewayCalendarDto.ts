@@ -25,5 +25,7 @@ export class CalendarGatewayCalendarDto implements Calendar {
     public readonly description?: string,
     public readonly supportedComponents?: string[],
     public readonly operatorManaged?: boolean,
+    public readonly canManagePublicFeed?: boolean,
+    public readonly canManagePrivateClients?: boolean,
   ) {}
 }
