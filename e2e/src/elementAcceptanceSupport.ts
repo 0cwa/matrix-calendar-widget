@@ -815,8 +815,12 @@ export function createElementAcceptanceSupport() {
         }
         const [headingCount, itemCount] = await Promise.all([
           frame
-            .locator('section[aria-labelledby]:has(> ul[aria-labelledby])')
             .getByRole('heading')
+            .and(
+              frame.locator(
+                'section[aria-labelledby]:has(> ul[aria-labelledby]) > [id]',
+              ),
+            )
             .count()
             .catch(() => 0),
           eventRow.count().catch(() => 0),

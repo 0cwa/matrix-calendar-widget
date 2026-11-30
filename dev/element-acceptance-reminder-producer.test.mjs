@@ -17,21 +17,19 @@ function serializeStageRecord(phase, status, httpStatus, count, extra) {
 }
 
 test('records one detailed alarm failure and rejects the old outer fallback row', () => {
-  const producerSource = readFileSync(
-    new URL('../e2e/src/elementCalendarAcceptance.spec.ts', import.meta.url),
-    'utf8',
-  );
+  const readAcceptanceSource = (file) =>
+    readFileSync(new URL(`../e2e/src/${file}.ts`, import.meta.url), 'utf8');
   assert.match(
-    producerSource,
+    readAcceptanceSource('elementAcceptanceSupport'),
     /JSON\.stringify\(\{\s*phase,\s*status,\s*\.\.\.\(httpStatus === undefined \? \{\} : \{ httpStatus \}\),\s*\.\.\.\(count === undefined \? \{\} : \{ count \}\),\s*\.\.\.extra,\s*\}\)/u,
   );
   assert.match(
-    producerSource,
-    /if\s*\(!alarmReadback\)\s*\{\s*record\(\s*activePhase,\s*'failed',\s*alarmObservation\.alarmUiPatchStatus \|\| undefined,\s*1,\s*\{\s*\.\.\.alarmObservation,\s*relativeAlarmReadback: false,\s*\},\s*\);\s*activeReminderFailureRecorded = true;\s*throw new Error\('The relative alarm did not reload from the event'\);/u,
+    readAcceptanceSource('elementAcceptanceReminderFlowHelpers'),
+    /if\s*\(!alarmReadback\)\s*\{\s*record\(\s*supportContext\.activePhase,\s*'failed',\s*alarmObservation\.alarmUiPatchStatus \|\| undefined,\s*1,\s*\{\s*\.\.\.alarmObservation,\s*relativeAlarmReadback: false,\s*\},\s*\);\s*supportContext\.activeReminderFailureRecorded = true;\s*throw new Error\('The relative alarm did not reload from the event'\);/u,
   );
   assert.match(
-    producerSource,
-    /if\s*\(!failureAlreadyRecorded && !activeReminderFailureRecorded\)\s*\{\s*record\(activePhase, 'failed', failureHttpStatus\);/u,
+    readAcceptanceSource('elementReminderAcceptanceJourney'),
+    /if\s*\(!failureAlreadyRecorded && !journey\.activeReminderFailureRecorded\)\s*\{\s*record\(journey\.activePhase, 'failed', failureHttpStatus\);/u,
   );
 
   const alarmObservation = {
