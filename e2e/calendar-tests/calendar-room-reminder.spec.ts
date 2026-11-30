@@ -52,7 +52,7 @@ async function runCreateHandoffScenario(
   if (scenario.allDay) {
     await editor.getByLabel('All day').check();
     await editor.getByLabel('Start').fill('2026-10-10');
-    await editor.getByLabel('End').fill('2026-10-11');
+    await editor.getByLabel('End', { exact: true }).fill('2026-10-11');
     await expect(
       editor.getByText(
         'This will add a Calendar app alert one day before the all-day event.',
@@ -89,9 +89,13 @@ async function runCreateHandoffScenario(
 
   const details = page.getByRole('dialog', { name: 'Handoff test' });
   await expect(details).toBeVisible();
-  expect(
-    await details.evaluate((dialog) => dialog.contains(document.activeElement)),
-  ).toBe(true);
+  await expect(editor).toBeHidden();
+  await waitForDialogTransitions(details);
+  await expect
+    .poll(() =>
+      details.evaluate((dialog) => dialog.contains(document.activeElement)),
+    )
+    .toBe(true);
   await expect(
     details.getByText('Event saved in Room calendar.'),
   ).toBeVisible();
