@@ -52,7 +52,7 @@ async function runCreateHandoffScenario(
   if (scenario.allDay) {
     await editor.getByLabel('All day').check();
     await editor.getByLabel('Start').fill('2026-10-10');
-    await editor.getByLabel('End', { exact: true }).fill('2026-10-11');
+    await editor.locator('input[type="date"]').nth(1).fill('2026-10-11');
     await expect(
       editor.getByText(
         'This will add a Calendar app alert one day before the all-day event.',

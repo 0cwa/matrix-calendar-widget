@@ -184,8 +184,9 @@ export function createPublicFeedAcceptanceHelpers(
       const calendarSelect = dialog.getByRole('combobox', {
         name: 'Calendar',
       });
+      const fixtureRoomName = supportContext.fixture.roomName;
       let selectedCalendarName = (await calendarSelect.innerText()).trim();
-      if (selectedCalendarName !== 'Room calendar') {
+      if (selectedCalendarName !== fixtureRoomName) {
         const targetSettingsResponse = waitForPublicFeedPublicationResponse(
           page,
           'GET',
@@ -200,11 +201,11 @@ export function createPublicFeedAcceptanceHelpers(
         await expect(calendarListbox).toHaveCount(1);
         await calendarListbox
           .getByRole('option', {
-            name: 'Room calendar',
+            name: fixtureRoomName,
             exact: true,
           })
           .click();
-        await expect(calendarSelect).toHaveText('Room calendar');
+        await expect(calendarSelect).toHaveText(fixtureRoomName);
         const response = await targetSettingsResponse;
         managementResponse = response;
         observation.publicFeedManagementGetStatus = response.status();
@@ -216,7 +217,8 @@ export function createPublicFeedAcceptanceHelpers(
         selectedCalendarName = (await calendarSelect.innerText()).trim();
       }
       observation.publicFeedTargetCalendarMatches =
-        selectedCalendarName === 'Room calendar';
+        selectedCalendarName === fixtureRoomName;
+      expect(observation.publicFeedTargetCalendarMatches).toBe(true);
       observation.publicFeedManagementTargetMatches =
         publicFeedManagementTargetMatches(managementResponse);
       observation.publicFeedSettingsEnabled =

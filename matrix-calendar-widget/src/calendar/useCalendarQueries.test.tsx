@@ -20,8 +20,10 @@ import {
   CalendarRepository,
   CalendarTimeRange,
 } from '@matrix-calendar-widget/calendar';
+import type { WidgetApi } from '@matrix-widget-toolkit/api';
 import { act, renderHook } from '@testing-library/react-hooks';
-import { PropsWithChildren } from 'react';
+import { PropsWithChildren, useState } from 'react';
+import { Subject } from 'rxjs';
 import { vi } from 'vitest';
 import {
   CalendarRepositoryProvider,
@@ -29,6 +31,10 @@ import {
   useInvalidateCalendarRepository,
 } from './CalendarRepositoryProvider';
 import type { CalendarListWithAvailability } from './CalendarTargetAvailabilityRepository';
+import {
+  GatewayHttpError,
+  RoomCalendarBindingMissingError,
+} from './GatewayCalendarTransport';
 import {
   useCalendarEvent,
   useCalendarEvents,
@@ -133,6 +139,309 @@ describe('calendar repository hooks', () => {
     });
   });
 
+  it('coalesces current-room rename signals across consumers without disturbing a draft', async () => {
+    const signals = new Subject<{ room_id: string; state_key: string }>();
+    const observeStateEvents = vi.fn().mockReturnValue(signals);
+    const widgetApiPromise = Promise.resolve({
+      observeStateEvents,
+    } as unknown as WidgetApi);
+    const room = { ...calendar, operatorManaged: true };
+    let finishOld!: (value: Calendar) => void;
+    const refreshRoomCalendarName = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise<Calendar>((resolve) => {
+          finishOld = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ ...room, name: 'Renamed' });
+    const listCalendars = vi.fn().mockResolvedValue([room]);
+    const repository = Object.assign(createRepository({ listCalendars }), {
+      roomNameRefreshRoomId: '!current:example.org',
+      refreshRoomCalendarName,
+    });
+    function Wrapper({ children }: PropsWithChildren<{}>) {
+      return (
+        <CalendarRepositoryProvider
+          repository={repository}
+          widgetApiPromise={widgetApiPromise}
+        >
+          {children}
+        </CalendarRepositoryProvider>
+      );
+    }
+    const { result, waitFor } = renderHook(
+      () => {
+        const toolbar = useCalendars();
+        const surface = useCalendars();
+        const details = useCalendars();
+        const [draft, setDraft] = useState('');
+        return { toolbar, surface, details, draft, setDraft };
+      },
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.details.data).toEqual([room]));
+    await act(async () => {
+      result.current.setDraft('unsaved');
+    });
+    await act(async () => {
+      signals.next({ room_id: '!other:example.org', state_key: '' });
+    });
+    expect(refreshRoomCalendarName).not.toHaveBeenCalled();
+    await act(async () => {
+      signals.next({ room_id: '!current:example.org', state_key: '' });
+      signals.next({ room_id: '!current:example.org', state_key: '' });
+    });
+    expect(refreshRoomCalendarName).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishOld({ ...room, name: 'Stale' });
+    });
+    await waitFor(() =>
+      expect(result.current.details.data[0].name).toBe('Renamed'),
+    );
+    expect(result.current.toolbar.data[0].name).toBe('Renamed');
+    expect(result.current.surface.data[0].name).toBe('Renamed');
+    expect(result.current.draft).toBe('unsaved');
+    expect(listCalendars).toHaveBeenCalledTimes(3);
+    expect(refreshRoomCalendarName).toHaveBeenCalledTimes(2);
+    expect(observeStateEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['403', '404', 'missing'] as const)(
+    'reloads ordinary calendar state after a confirmed access change',
+    async (kind) => {
+      const error =
+        kind === 'missing'
+          ? new RoomCalendarBindingMissingError()
+          : new GatewayHttpError(Number(kind));
+      const signals = new Subject<{ room_id: string; state_key: string }>();
+      const widgetApiPromise = Promise.resolve({
+        observeStateEvents: () => signals,
+      } as unknown as WidgetApi);
+      const listCalendars = vi
+        .fn()
+        .mockResolvedValueOnce([{ ...calendar, operatorManaged: true }])
+        .mockRejectedValueOnce(new Error('access lost'));
+      const refreshRoomCalendarName = vi.fn().mockRejectedValue(error);
+      const repository = Object.assign(createRepository({ listCalendars }), {
+        roomNameRefreshRoomId: '!room:example.org',
+        refreshRoomCalendarName,
+      });
+      function Wrapper({ children }: PropsWithChildren<{}>) {
+        return (
+          <CalendarRepositoryProvider
+            repository={repository}
+            widgetApiPromise={widgetApiPromise}
+          >
+            {children}
+          </CalendarRepositoryProvider>
+        );
+      }
+      const { result, waitFor } = renderHook(() => useCalendars(), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(result.current.data).toHaveLength(1));
+      await act(async () => {
+        signals.next({ room_id: '!room:example.org', state_key: '' });
+      });
+      await waitFor(() =>
+        expect(result.current.error?.message).toBe('access lost'),
+      );
+      expect(result.current.data).toEqual([]);
+      expect(result.current.roomCapabilities).toBeUndefined();
+      expect(listCalendars).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('preserves the calendar and does not reload after a transient name refresh error', async () => {
+    const signals = new Subject<{ room_id: string; state_key: string }>();
+    const widgetApiPromise = Promise.resolve({
+      observeStateEvents: () => signals,
+    } as unknown as WidgetApi);
+    const room = { ...calendar, operatorManaged: true };
+    const capabilities = {
+      calendarId: room.id,
+      roomId: '!room:example.org',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    };
+    const listCalendars = vi.fn().mockResolvedValue({
+      calendars: [room],
+      roomCapabilities: capabilities,
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+    });
+    const refreshRoomCalendarName = vi
+      .fn()
+      .mockRejectedValue(new GatewayHttpError(503));
+    const repository = Object.assign(createRepository(), {
+      listCalendarsWithAvailability: listCalendars,
+      listEventsWithAvailability: vi.fn(),
+      getRoomCalendarCapabilities: vi.fn(),
+      roomNameRefreshRoomId: '!room:example.org',
+      refreshRoomCalendarName,
+    });
+    function Wrapper({ children }: PropsWithChildren<{}>) {
+      return (
+        <CalendarRepositoryProvider
+          repository={repository}
+          widgetApiPromise={widgetApiPromise}
+        >
+          {children}
+        </CalendarRepositoryProvider>
+      );
+    }
+    const { result, waitFor } = renderHook(() => useCalendars(), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.data).toEqual([room]));
+    await act(async () => {
+      signals.next({ room_id: '!room:example.org', state_key: '' });
+    });
+    expect(result.current.data).toEqual([room]);
+    expect(result.current.error).toBeUndefined();
+    expect(result.current.roomCapabilities).toEqual(capabilities);
+    expect(listCalendars).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a room-name response from a previous repository session', async () => {
+    const signals = new Subject<{ room_id: string; state_key: string }>();
+    const widgetApiPromise = Promise.resolve({
+      observeStateEvents: () => signals,
+    } as unknown as WidgetApi);
+    let finishOld!: (value: Calendar) => void;
+    const oldRepository = Object.assign(
+      createRepository({
+        listCalendars: vi
+          .fn()
+          .mockResolvedValue([{ ...calendar, operatorManaged: true }]),
+      }),
+      {
+        roomNameRefreshRoomId: '!old:example.org',
+        refreshRoomCalendarName: vi.fn().mockReturnValue(
+          new Promise<Calendar>((resolve) => {
+            finishOld = resolve;
+          }),
+        ),
+      },
+    );
+    const newRoom = {
+      ...calendar,
+      id: 'new',
+      name: 'New room',
+      operatorManaged: true,
+    };
+    const newRepository = Object.assign(
+      createRepository({ listCalendars: vi.fn().mockResolvedValue([newRoom]) }),
+      {
+        roomNameRefreshRoomId: '!new:example.org',
+        refreshRoomCalendarName: vi.fn(),
+      },
+    );
+    let repository = oldRepository;
+    function Wrapper({ children }: PropsWithChildren<{}>) {
+      return (
+        <CalendarRepositoryProvider
+          repository={repository}
+          widgetApiPromise={widgetApiPromise}
+        >
+          {children}
+        </CalendarRepositoryProvider>
+      );
+    }
+    const { result, rerender, waitFor } = renderHook(() => useCalendars(), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    await act(async () => {
+      signals.next({ room_id: '!old:example.org', state_key: '' });
+    });
+    repository = newRepository;
+    rerender();
+    await waitFor(() => expect(result.current.data).toEqual([newRoom]));
+    await act(async () => {
+      finishOld({ ...calendar, name: 'Old room', operatorManaged: true });
+    });
+    expect(result.current.data).toEqual([newRoom]);
+  });
+
+  it('does not poll room or personal calendars while idle', async () => {
+    vi.useFakeTimers();
+    try {
+      const listCalendars = vi.fn().mockResolvedValue([calendar]);
+      const refreshRoomCalendarName = vi.fn();
+      const repository = Object.assign(createRepository({ listCalendars }), {
+        roomNameRefreshRoomId: '!room:example.org',
+        refreshRoomCalendarName,
+      });
+      const signals = new Subject<{ room_id: string; state_key: string }>();
+      const widgetApiPromise = Promise.resolve({
+        observeStateEvents: () => signals,
+      } as unknown as WidgetApi);
+      function Wrapper({ children }: PropsWithChildren<{}>) {
+        return (
+          <CalendarRepositoryProvider
+            repository={repository}
+            widgetApiPromise={widgetApiPromise}
+          >
+            {children}
+          </CalendarRepositoryProvider>
+        );
+      }
+      const { unmount } = renderHook(
+        () => [useCalendars(), useCalendars(), useCalendars()],
+        { wrapper: Wrapper },
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(listCalendars).toHaveBeenCalledTimes(3);
+      expect(refreshRoomCalendarName).not.toHaveBeenCalled();
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hides the previous session immediately and ignores its delayed response', async () => {
+    let finishOld!: (calendars: Calendar[]) => void;
+    const oldRepository = createRepository({
+      listCalendars: vi.fn().mockReturnValue(
+        new Promise<Calendar[]>((resolve) => {
+          finishOld = resolve;
+        }),
+      ),
+    });
+    const newRepository = createRepository({
+      listCalendars: vi
+        .fn()
+        .mockResolvedValue([{ ...calendar, id: 'new-room', name: 'New room' }]),
+    });
+    let repository = oldRepository;
+    function Wrapper({ children }: PropsWithChildren<{}>) {
+      return (
+        <CalendarRepositoryProvider repository={repository}>
+          {children}
+        </CalendarRepositoryProvider>
+      );
+    }
+    const { result, rerender, waitFor } = renderHook(() => useCalendars(), {
+      wrapper: Wrapper,
+    });
+    repository = newRepository;
+    rerender();
+    expect(result.current.data).toEqual([]);
+    await waitFor(() => expect(result.current.data[0]?.id).toBe('new-room'));
+    await act(async () => {
+      finishOld([calendar]);
+    });
+    expect(result.current.data[0]?.id).toBe('new-room');
+  });
+
   it('exposes repository errors', async () => {
     const repository = createRepository({
       listCalendars: vi.fn().mockRejectedValue(new Error('calendar failure')),
@@ -152,6 +461,75 @@ describe('calendar repository hooks', () => {
       canManageCalendarCollections: false,
       roomCapabilities: undefined,
     });
+  });
+
+  it('keeps a fresh early room name over an older name overlay through the final result', async () => {
+    const signals = new Subject<{ room_id: string; state_key: string }>();
+    const widgetApiPromise = Promise.resolve({
+      observeStateEvents: () => signals,
+    } as unknown as WidgetApi);
+    const room = { ...calendar, operatorManaged: true };
+    const resultFor = (name: string): CalendarListWithAvailability => ({
+      calendars: [{ ...room, name }],
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+      roomAvailability: 'ready',
+    });
+    let finishFinal!: (value: CalendarListWithAvailability) => void;
+    const listCalendarsWithAvailability = vi
+      .fn()
+      .mockResolvedValueOnce(resultFor('Initial'))
+      .mockImplementationOnce(
+        (onRoomReady: (value: CalendarListWithAvailability) => void) => {
+          onRoomReady(resultFor('Fresh'));
+          return new Promise<CalendarListWithAvailability>((resolve) => {
+            finishFinal = resolve;
+          });
+        },
+      );
+    const repository = Object.assign(createRepository(), {
+      roomNameRefreshRoomId: '!room:example.org',
+      refreshRoomCalendarName: vi
+        .fn()
+        .mockResolvedValue({ ...room, name: 'Older overlay' }),
+      listCalendarsWithAvailability,
+      listEventsWithAvailability: vi.fn(),
+      getRoomCalendarCapabilities: vi.fn(),
+    });
+    function Wrapper({ children }: PropsWithChildren<{}>) {
+      return (
+        <CalendarRepositoryProvider
+          repository={repository}
+          widgetApiPromise={widgetApiPromise}
+        >
+          {children}
+        </CalendarRepositoryProvider>
+      );
+    }
+    const { result, waitFor } = renderHook(
+      () => ({
+        calendars: useCalendars(),
+        invalidate: useInvalidateCalendarRepository(),
+      }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.calendars.data[0]?.name).toBe('Initial'),
+    );
+    await act(async () => {
+      signals.next({ room_id: '!room:example.org', state_key: '' });
+    });
+    await waitFor(() =>
+      expect(result.current.calendars.data[0]?.name).toBe('Older overlay'),
+    );
+    await act(async () => {
+      result.current.invalidate();
+    });
+    expect(result.current.calendars.data[0]?.name).toBe('Fresh');
+    await act(async () => {
+      finishFinal(resultFor('Fresh'));
+    });
+    expect(result.current.calendars.data[0]?.name).toBe('Fresh');
   });
 
   it('masks the previous repository on the first render while retaining data on a same-repository refresh', async () => {

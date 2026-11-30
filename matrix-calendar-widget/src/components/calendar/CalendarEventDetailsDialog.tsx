@@ -58,7 +58,11 @@ import {
   useUpdateCalendarEvent,
 } from '../../calendar';
 import { ConfirmDeleteDialog } from '../common/ConfirmDeleteDialog';
-import { CalendarColorDot, eventCalendarIdentities } from './CalendarColorDot';
+import {
+  CalendarColorDot,
+  calendarDisplayName,
+  eventCalendarIdentities,
+} from './CalendarColorDot';
 import { CalendarEventDetailsSchedule } from './CalendarEventDetailsSchedule';
 import { CalendarEventEditorDialog } from './CalendarEventEditorDialog';
 import { CalendarRoomReminderControl } from './CalendarRoomReminderControl';
@@ -139,6 +143,7 @@ export function CalendarEventDetailsDialog({
     | undefined
   >();
   const eventDetailsDialogRef = useRef<HTMLDivElement>(null);
+  const eventDetailsDialogContentRef = useRef<HTMLDivElement>(null);
   const getEventDetailsDialogElement = useCallback(
     () => eventDetailsDialogRef.current,
     [],
@@ -608,13 +613,20 @@ export function CalendarEventDetailsDialog({
         onClose={() => requestAction(onClose)}
         open={Boolean(currentEvent) && !editing}
         ref={eventDetailsDialogRef}
+        TransitionProps={{
+          onEntered: () => eventDetailsDialogContentRef.current?.focus(),
+        }}
       >
         {currentEvent && (
           <>
             <DialogTitle sx={{ overflowWrap: 'anywhere' }}>
               {currentEvent.title}
             </DialogTitle>
-            <DialogContent tabIndex={0}>
+            <DialogContent
+              data-testid="event-details-content"
+              ref={eventDetailsDialogContentRef}
+              tabIndex={0}
+            >
               <Stack spacing={2} sx={{ overflowWrap: 'anywhere' }}>
                 {eventCalendar?.readOnly && (
                   <Alert severity="info">
@@ -656,7 +668,9 @@ export function CalendarEventDetailsDialog({
                             ringColor="currentColor"
                           />
                         )}
-                        <Typography>{eventCalendar.name}</Typography>
+                        <Typography>
+                          {calendarDisplayName(eventCalendar, calendars.data)}
+                        </Typography>
                       </Stack>
                     </DetailField>
                   )}

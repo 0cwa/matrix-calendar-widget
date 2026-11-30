@@ -50,6 +50,7 @@ import {
   useCalendarRepository,
   type PrivateCalendarClientMetadata,
 } from '../../calendar';
+import { calendarDisplayName } from './CalendarColorDot';
 
 type CalendarPrivateClientDialogProps = {
   calendars: Calendar[];
@@ -354,7 +355,7 @@ export function CalendarPrivateClientDialog({
               >
                 {calendars.map((calendar) => (
                   <MenuItem key={calendar.id} value={calendar.id}>
-                    {calendar.name}
+                    {calendarDisplayName(calendar, calendars)}
                   </MenuItem>
                 ))}
               </Select>

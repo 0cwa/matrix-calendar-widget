@@ -28,6 +28,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useId } from 'react';
+import { calendarDisplayName } from './CalendarColorDot';
 import { CalendarEventAlarmFields } from './CalendarEventAlarmFields';
 import { CalendarEventLinkFields } from './CalendarEventLinkFields';
 import { CalendarEventRecurrenceFields } from './CalendarEventRecurrenceFields';
@@ -212,7 +213,7 @@ export function CalendarEventEditorFields({
           >
             {(event ? calendars : writableCalendars).map((calendar) => (
               <option key={calendar.id} value={calendar.id}>
-                {calendar.name}
+                {calendarDisplayName(calendar, calendars)}
               </option>
             ))}
           </TextField>

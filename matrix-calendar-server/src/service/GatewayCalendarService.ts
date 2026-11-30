@@ -20,9 +20,11 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { MatrixClient } from 'matrix-bot-sdk';
 import { IAppConfiguration } from '../IAppConfiguration';
 import { ModuleProviderToken } from '../ModuleProviderToken';
 import {
@@ -50,6 +52,7 @@ export class GatewayCalendarService {
     @Inject(ModuleProviderToken.ROOM_CALENDAR_CALDAV_ACCESS)
     private readonly roomCalendarCalDavAccess: RoomCalendarCalDavAccess,
     private readonly gatewayAccessService: GatewayAccessService,
+    @Optional() private readonly matrixClient?: MatrixClient,
   ) {}
   async listCalendars(
     userContext: IUserContext,
@@ -79,7 +82,7 @@ export class GatewayCalendarService {
       return [
         new CalendarGatewayCalendarDto(
           roomTarget.calendarId,
-          'Room calendar',
+          await this.roomCalendarName(roomTarget.roomId),
           undefined,
           !canWriteEvents,
           undefined,
@@ -469,6 +472,40 @@ export class GatewayCalendarService {
 
       await client.deleteCalendar(scope.calendarId);
     });
+  }
+
+  private async roomCalendarName(roomId: string): Promise<string> {
+    if (!this.matrixClient) return 'Room calendar';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const state: unknown = await Promise.race([
+        this.matrixClient.getRoomStateEvent(roomId, 'm.room.name', ''),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), 1000);
+        }),
+      ]);
+      const name = (state as { name?: unknown } | undefined)?.name;
+      if (typeof name !== 'string') return 'Room calendar';
+      // Matrix names are untrusted display text.
+      /* eslint-disable no-control-regex */
+      const sanitized = Array.from(
+        name
+          .replace(
+            /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+            '',
+          )
+          .trim(),
+      )
+        .slice(0, 128)
+        .join('')
+        .trim();
+      /* eslint-enable no-control-regex */
+      return sanitized || 'Room calendar';
+    } catch {
+      return 'Room calendar';
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private isRoomTarget(target: string | undefined): boolean {
