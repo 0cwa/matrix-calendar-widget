@@ -242,6 +242,14 @@ export async function runElementPrivateAcceptanceJourney(
       await dialogA
         .getByRole('button', { name: 'Hide setup details', exact: true })
         .click();
+      await expect(
+        frameA.getByText(
+          'The app password is shown once. Save it before leaving.',
+        ),
+      ).toBeVisible();
+      await frameA
+        .getByRole('button', { name: 'Hide setup details', exact: true })
+        .click();
       expect(await privateSetupDetailsAbsent(dialogA)).toBe(true);
     });
 
@@ -529,6 +537,11 @@ export async function runElementPrivateAcceptanceJourney(
       await reopenedDialogA
         .getByRole('button', { name: 'Revoke', exact: true })
         .click();
+      await expect(
+        reopenedDialogA.getByText(
+          /Future sync will stop\. Copies already downloaded/,
+        ),
+      ).toBeVisible();
       await reopenedDialogA
         .getByRole('button', { name: 'Revoke access', exact: true })
         .click();

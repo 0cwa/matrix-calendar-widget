@@ -63,6 +63,7 @@ import { CalendarEventsList } from '../src/components/calendar/CalendarEventsLis
 import { CalendarEventsSurface } from '../src/components/calendar/CalendarEventsSurface';
 import { CalendarHome } from '../src/components/calendar/CalendarHome';
 import type { CalendarSurfaceView } from '../src/components/calendar/CalendarNavigation';
+import { CalendarPrivateClientDialog } from '../src/components/calendar/CalendarPrivateClientDialog';
 import { CalendarToolbar } from '../src/components/calendar/CalendarToolbar';
 import { CalendarMuiThemeProvider } from '../src/components/common/CalendarMuiThemeProvider';
 import { LocalizationProvider } from '../src/components/common/LocalizationProvider';
@@ -382,6 +383,58 @@ function createLargeCalendarRepository(): InMemoryCalendarRepository {
   return new InMemoryCalendarRepository({ calendars: [calendar], events });
 }
 
+// In-memory synthetic values only; no gateway or real credentials.
+function PrivateClientFixture() {
+  const [open, setOpen] = useState(false);
+  const repository = useMemo(() => {
+    let failLoad = new URLSearchParams(window.location.search).has('fail-load');
+    const client = {
+      appId: 'synthetic-app',
+      target: {
+        target: 'room' as const,
+        roomId: syntheticRoomId,
+        calendarId: roomCalendar.id,
+      },
+      state: 'active' as const,
+      mapState: 'present' as const,
+      createdAt: '2026-10-01T00:00:00Z',
+      expiresAt: '2027-01-01T00:00:00Z',
+    };
+    return Object.assign(
+      new InMemoryCalendarRepository({ calendars: [roomCalendar] }),
+      {
+        listPrivateCalendarClients: async () => {
+          if (failLoad) {
+            failLoad = false;
+            throw new Error('synthetic load failure');
+          }
+          return [];
+        },
+        createPrivateCalendarClient: async () => ({
+          client,
+          secret: 'synthetic-password',
+          calendarUrl: 'https://example.test/calendar/',
+        }),
+        revokePrivateCalendarClient: async () => ({
+          ...client,
+          state: 'revoked' as const,
+        }),
+      },
+    );
+  }, []);
+  return (
+    <CalendarRepositoryProvider repository={repository}>
+      <Button onClick={() => setOpen(true)}>Open app access</Button>
+      <CalendarPrivateClientDialog
+        calendars={[roomCalendar]}
+        open={open}
+        onClose={() => setOpen(false)}
+        onStaleClientCleanupFailed={() => {}}
+      />
+    </CalendarRepositoryProvider>
+  );
+}
+
 function CalendarFixture({
   largeCalendarRepository,
 }: {
@@ -490,6 +543,8 @@ function CalendarFixture({
     endDate: '2026-11-01T00:00:00+01:00',
     filterText: '',
   });
+
+  if (roomMode === 'private-client-fixture') return <PrivateClientFixture />;
 
   if (homeRepository) {
     return (

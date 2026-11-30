@@ -95,12 +95,27 @@ export function CalendarPrivateClientDialog({
   const busy = busyAction !== null;
   const [error, setError] = useState<PrivateClientError>();
   const [confirmationAppId, setConfirmationAppId] = useState<string>();
-  const [copiedField, setCopiedField] = useState<CopiedCredentialField>();
+  const [copiedFields, setCopiedFields] = useState<
+    Partial<Record<CopiedCredentialField, boolean>>
+  >({});
+  const [pendingDiscard, setPendingDiscard] = useState<
+    | { type: 'hide' }
+    | { type: 'close' }
+    | { type: 'select'; calendarId: CalendarId }
+  >();
   const [loadAttempt, setLoadAttempt] = useState(0);
   const operationGeneration = useRef(0);
+  const copyGeneration = useRef(0);
+  const fieldCopyGeneration = useRef<Record<CopiedCredentialField, number>>({
+    url: 0,
+    username: 0,
+    password: 0,
+  });
   const clearOneTimeDetails = useCallback(() => {
+    copyGeneration.current += 1;
     setCreatedClient(undefined);
-    setCopiedField(undefined);
+    setCopiedFields({});
+    setPendingDiscard(undefined);
   }, []);
   const selectedCalendar = calendars.find(
     (calendar) => calendar.id === calendarId,
@@ -108,7 +123,6 @@ export function CalendarPrivateClientDialog({
   const selectedCalendarContext = selectedCalendar
     ? JSON.stringify({
         id: selectedCalendar.id,
-        name: selectedCalendar.name,
         operatorManaged: selectedCalendar.operatorManaged,
         readOnly: selectedCalendar.readOnly,
       })
@@ -203,6 +217,21 @@ export function CalendarPrivateClientDialog({
     setCalendarId(nextCalendarId);
   };
 
+  const requestDiscard = (action: NonNullable<typeof pendingDiscard>) => {
+    if (createdClient) setPendingDiscard(action);
+    else if (action.type === 'close') close();
+    else if (action.type === 'select') selectCalendar(action.calendarId);
+  };
+
+  const confirmDiscard = () => {
+    if (pendingDiscard?.type === 'close') close();
+    else if (pendingDiscard?.type === 'hide') {
+      operationGeneration.current += 1;
+      clearOneTimeDetails();
+    } else if (pendingDiscard?.type === 'select')
+      selectCalendar(pendingDiscard.calendarId);
+  };
+
   const create = async () => {
     if (!clientRepository || !calendarId || busy) return;
     const requestGeneration = operationGeneration.current;
@@ -292,14 +321,25 @@ export function CalendarPrivateClientDialog({
 
   const copy = async (field: CopiedCredentialField, value: string) => {
     const requestGeneration = operationGeneration.current;
+    const requestCopy = copyGeneration.current;
+    const requestFieldCopy = ++fieldCopyGeneration.current[field];
     try {
       await navigator.clipboard.writeText(value);
-      if (operationGeneration.current !== requestGeneration) return;
-      setCopiedField(field);
+      if (
+        operationGeneration.current !== requestGeneration ||
+        copyGeneration.current !== requestCopy ||
+        fieldCopyGeneration.current[field] !== requestFieldCopy
+      )
+        return;
+      setCopiedFields((current) => ({ ...current, [field]: true }));
       setError(undefined);
     } catch {
-      if (operationGeneration.current !== requestGeneration) return;
-      setCopiedField(undefined);
+      if (
+        operationGeneration.current !== requestGeneration ||
+        copyGeneration.current !== requestCopy ||
+        fieldCopyGeneration.current[field] !== requestFieldCopy
+      )
+        return;
       setError('copy');
     }
   };
@@ -308,7 +348,7 @@ export function CalendarPrivateClientDialog({
     <Dialog
       fullWidth
       maxWidth="sm"
-      onClose={busy ? undefined : close}
+      onClose={busy ? undefined : () => requestDiscard({ type: 'close' })}
       open={open}
     >
       <DialogTitle>
@@ -349,7 +389,10 @@ export function CalendarPrivateClientDialog({
                 label={t('calendarPrivateClient.calendar', 'Calendar')}
                 labelId="private-client-calendar-label"
                 onChange={(event) =>
-                  selectCalendar(event.target.value as CalendarId)
+                  requestDiscard({
+                    type: 'select',
+                    calendarId: event.target.value as CalendarId,
+                  })
                 }
                 value={calendarId}
               >
@@ -418,14 +461,14 @@ export function CalendarPrivateClientDialog({
                 )}
               </Typography>
               <CredentialField
-                copied={copiedField === 'url'}
+                copied={!!copiedFields.url}
                 copyLabel={t('calendarPrivateClient.copyUrl', 'Copy URL')}
                 label={t('calendarPrivateClient.url', 'CalDAV URL')}
                 onCopy={() => void copy('url', createdClient.calendarUrl)}
                 value={createdClient.calendarUrl}
               />
               <CredentialField
-                copied={copiedField === 'username'}
+                copied={!!copiedFields.username}
                 copyLabel={t(
                   'calendarPrivateClient.copyUsername',
                   'Copy username',
@@ -435,7 +478,7 @@ export function CalendarPrivateClientDialog({
                 value={createdClient.username}
               />
               <CredentialField
-                copied={copiedField === 'password'}
+                copied={!!copiedFields.password}
                 copyLabel={t(
                   'calendarPrivateClient.copyPassword',
                   'Copy password',
@@ -445,7 +488,7 @@ export function CalendarPrivateClientDialog({
                 value={createdClient.password}
               />
               <Button
-                onClick={clearOneTimeDetails}
+                onClick={() => requestDiscard({ type: 'hide' })}
                 variant="outlined"
                 sx={{ alignSelf: 'flex-start' }}
               >
@@ -527,7 +570,7 @@ export function CalendarPrivateClientDialog({
                                 date: formatPrivateClientDate(client.createdAt),
                                 calendar: selectedCalendar?.name ?? '',
                                 defaultValue:
-                                  'Revoke access created {{date}} for “{{calendar}}”? This app will stop receiving future changes. Copies already downloaded to the app cannot be removed.',
+                                  'Revoke access created {{date}} for “{{calendar}}”? Future sync will stop. Copies already downloaded to the app cannot be removed.',
                               })}
                             </Typography>
                             <Stack direction="row" flexWrap="wrap" gap={1}>
@@ -579,7 +622,10 @@ export function CalendarPrivateClientDialog({
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button disabled={busy} onClick={close}>
+        <Button
+          disabled={busy}
+          onClick={() => requestDiscard({ type: 'close' })}
+        >
           {t('common.close', 'Close')}
         </Button>
         {!loading &&
@@ -600,6 +646,26 @@ export function CalendarPrivateClientDialog({
             </Button>
           )}
       </DialogActions>
+      <Dialog
+        open={pendingDiscard !== undefined}
+        onClose={() => setPendingDiscard(undefined)}
+        aria-labelledby="discard-details-title"
+      >
+        <DialogTitle id="discard-details-title">
+          {t(
+            'calendarPrivateClient.hideConfirm',
+            'The app password is shown once. Save it before leaving.',
+          )}
+        </DialogTitle>
+        <DialogActions>
+          <Button autoFocus onClick={() => setPendingDiscard(undefined)}>
+            {t('common.cancel', 'Cancel')}
+          </Button>
+          <Button color="error" onClick={confirmDiscard}>
+            {t('calendarPrivateClient.confirmHide', 'Hide setup details')}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Dialog>
   );
 }
