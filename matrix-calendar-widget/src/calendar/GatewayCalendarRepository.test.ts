@@ -507,6 +507,7 @@ describe('GatewayCalendarRepository', () => {
       ],
       partialAvailability: false,
       canManageCalendarCollections: true,
+      roomAvailability: 'ready',
       roomCapabilities: {
         calendarId: roomPublicId,
         canReadEvents: true,
@@ -556,6 +557,108 @@ describe('GatewayCalendarRepository', () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
+
+  it.each([401, 403])(
+    'publishes the room before a slow personal %s response',
+    async (status) => {
+      let finishPersonal!: (response: Response) => void;
+      const personal = new Promise<Response>((resolve) => {
+        finishPersonal = resolve;
+      });
+      const fetchMock = vi
+        .fn()
+        .mockReturnValueOnce(personal)
+        .mockResolvedValueOnce(
+          jsonResponse([
+            {
+              id: calendarId,
+              name: 'Room',
+              readOnly: false,
+              supportedComponents: ['VEVENT'],
+            },
+          ]),
+        );
+      const repository = createRepository(fetchMock, 'UTC', () => ({
+        calendarId,
+        canReadEvents: true,
+        canWriteEvents: true,
+        canManageReminders: false,
+      }));
+      let roomReady!: () => void;
+      const published = new Promise<void>((resolve) => {
+        roomReady = resolve;
+      });
+      const callback = vi.fn(() => roomReady());
+      const result = repository.listCalendarsWithAvailability(callback);
+      await published;
+      expect(callback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          calendars: [
+            expect.objectContaining({
+              id: publicCalendarId('room', calendarId),
+            }),
+          ],
+          partialAvailability: false,
+        }),
+      );
+      finishPersonal(new Response('', { status }));
+      await expect(result).resolves.toMatchObject({
+        partialAvailability: false,
+        canManageCalendarCollections: false,
+      });
+    },
+  );
+
+  it.each(['context-denied', 'list-denied', 'list-unconfigured'] as const)(
+    'publishes %s before a pending personal lookup finishes',
+    async (scenario) => {
+      let finishPersonal!: (response: Response) => void;
+      const personal = new Promise<Response>((resolve) => {
+        finishPersonal = resolve;
+      });
+      const response =
+        scenario === 'list-unconfigured'
+          ? new Response(
+              JSON.stringify({ code: 'room-calendar-binding-missing' }),
+              { status: 404 },
+            )
+          : new Response(null, { status: 403 });
+      const fetchMock = vi.fn().mockReturnValueOnce(personal);
+      if (scenario === 'context-denied') {
+        fetchMock.mockResolvedValueOnce(response);
+      } else {
+        fetchMock.mockResolvedValueOnce(
+          jsonResponse({
+            roomId: '!team:example.test',
+            roomCalendar: {
+              calendarId,
+              canReadEvents: true,
+              canWriteEvents: false,
+            },
+          }),
+        );
+        fetchMock.mockResolvedValueOnce(response);
+      }
+      const repository = new GatewayCalendarRepository({
+        baseUrl: 'https://widget-api.example.test',
+        roomId: '!team:example.test',
+        getAuthorizationHeader: async () => 'MX-Identity delegated',
+        fetchImpl: fetchMock,
+      });
+      const callback = vi.fn();
+      const result = repository.listCalendarsWithAvailability(callback);
+      await vi.waitFor(() => expect(callback).toHaveBeenCalled());
+      expect(callback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          calendars: [],
+          roomAvailability:
+            scenario === 'list-unconfigured' ? 'unconfigured' : 'access-denied',
+        }),
+      );
+      finishPersonal(jsonResponse([]));
+      await result;
+    },
+  );
 
   it('keeps the available room calendar when personal listing fails', async () => {
     const fetchMock = mockFetch(
@@ -841,6 +944,146 @@ describe('GatewayCalendarRepository', () => {
     );
   });
 
+  it.each([
+    [404, 'unknown'],
+    [403, 'access-denied'],
+    [503, 'unavailable'],
+  ] as const)(
+    'reports room context status %s as %s without retries',
+    async (status, availability) => {
+      const fetchMock = mockFetch(
+        jsonResponse([]),
+        new Response(null, { status }),
+      );
+      const repository = new GatewayCalendarRepository({
+        baseUrl: 'https://widget-api.example.test',
+        roomId: '!team:example.test',
+        getAuthorizationHeader: async () => 'MX-Identity delegated',
+        fetchImpl: fetchMock,
+      });
+      await expect(
+        repository.listCalendarsWithAvailability(),
+      ).resolves.toMatchObject({
+        calendars: [],
+        roomAvailability: availability,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('reports an explicit missing binding as unconfigured', async () => {
+    const repository = new GatewayCalendarRepository({
+      baseUrl: 'https://widget-api.example.test',
+      roomId: '!team:example.test',
+      getAuthorizationHeader: async () => 'MX-Identity delegated',
+      fetchImpl: mockFetch(
+        jsonResponse([]),
+        new Response(
+          JSON.stringify({ code: 'room-calendar-binding-missing' }),
+          { status: 404 },
+        ),
+      ),
+    });
+    await expect(
+      repository.listCalendarsWithAvailability(),
+    ).resolves.toMatchObject({ roomAvailability: 'unconfigured' });
+  });
+
+  it.each(['unconfigured', 'unknown'] as const)(
+    'preserves %s when personal access is denied, but reports an outage',
+    async (availability) => {
+      const roomResponse = () =>
+        availability === 'unconfigured'
+          ? new Response(
+              JSON.stringify({ code: 'room-calendar-binding-missing' }),
+              { status: 404 },
+            )
+          : jsonResponse({
+              userId: '@alice:example.test',
+              roomId: '!team:example.test',
+              roomCalendar: {
+                calendarId,
+                canReadEvents: false,
+                canWriteEvents: false,
+              },
+            });
+      const makeRepository = (status: number) =>
+        new GatewayCalendarRepository({
+          baseUrl: 'https://widget-api.example.test',
+          roomId: '!team:example.test',
+          getAuthorizationHeader: async () => 'MX-Identity delegated',
+          fetchImpl: mockFetch(new Response(null, { status }), roomResponse()),
+        });
+      await expect(
+        makeRepository(403).listCalendarsWithAvailability(),
+      ).resolves.toMatchObject({
+        calendars: [],
+        roomAvailability: availability,
+        partialAvailability: false,
+      });
+      await expect(
+        makeRepository(503).listCalendarsWithAvailability(),
+      ).rejects.toThrow();
+    },
+  );
+
+  it('does not treat an invalid binding as an unconfigured room', async () => {
+    const repository = new GatewayCalendarRepository({
+      baseUrl: 'https://widget-api.example.test',
+      roomId: '!team:example.test',
+      getAuthorizationHeader: async () => 'MX-Identity delegated',
+      fetchImpl: mockFetch(
+        jsonResponse([]),
+        new Response(
+          JSON.stringify({ code: 'room-calendar-binding-invalid' }),
+          {
+            status: 404,
+          },
+        ),
+      ),
+    });
+    await expect(
+      repository.listCalendarsWithAvailability(),
+    ).resolves.toMatchObject({
+      roomAvailability: 'unknown',
+    });
+  });
+
+  it.each([undefined, 'invalid', null])(
+    'keeps room access when the optional reminder capability is %s',
+    async (canManageReminders) => {
+      const repository = new GatewayCalendarRepository({
+        baseUrl: 'https://widget-api.example.test',
+        roomId: '!team:example.test',
+        getAuthorizationHeader: async () => 'MX-Identity delegated',
+        fetchImpl: mockFetch(
+          jsonResponse([]),
+          jsonResponse({
+            userId: '@alice:example.test',
+            roomId: '!team:example.test',
+            roomCalendar: {
+              calendarId,
+              canReadEvents: true,
+              canWriteEvents: true,
+              canManageReminders,
+            },
+          }),
+          jsonResponse([{ id: calendarId, name: 'Room' }]),
+        ),
+      });
+      await expect(
+        repository.listCalendarsWithAvailability(),
+      ).resolves.toMatchObject({
+        roomAvailability: 'ready',
+        roomCapabilities: {
+          canReadEvents: true,
+          canWriteEvents: true,
+          canManageReminders: false,
+        },
+      });
+    },
+  );
+
   it('does not expose room capabilities when the room calendar identity mismatches', async () => {
     const fetchMock = mockFetch(
       jsonResponse([{ id: calendarId, name: 'Personal' }]),
@@ -862,7 +1105,8 @@ describe('GatewayCalendarRepository', () => {
           name: 'Personal',
         },
       ],
-      partialAvailability: true,
+      partialAvailability: false,
+      roomAvailability: 'unavailable',
       canManageCalendarCollections: true,
       roomCapabilities: undefined,
     });

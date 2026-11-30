@@ -35,13 +35,14 @@ import {
   createTheme,
 } from '@mui/material';
 import i18next from 'i18next';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { Subject } from 'rxjs';
 import de from '../public/locales/de/translation.json';
 import en from '../public/locales/en/translation.json';
 import type {
+  CalendarListWithAvailability,
   CalendarRoomCapabilities,
   CalendarRoomReminderAlarmOption,
   CalendarRoomReminderAllDaySchedule,
@@ -432,6 +433,7 @@ function CalendarFixture({
 }) {
   const query = new URLSearchParams(window.location.search);
   const roomMode = query.get('mode');
+  const readiness = query.get('readiness');
   const allDayReminder = query.get('all-day') === '1';
   const multiUnitAlert = query.get('multi-alert') === '1';
   const recurrenceAlarm = query.get('recurrence-alarm') === '1';
@@ -500,18 +502,30 @@ function CalendarFixture({
         },
       };
     }
-    return new SyntheticRoomCalendarRepository(manager, {
-      calendars: [roomCalendar],
-      events: [fixtureEvent],
-    });
+    return new SyntheticRoomCalendarRepository(
+      manager,
+      {
+        calendars: [roomCalendar],
+        events: [fixtureEvent],
+      },
+      readiness,
+    );
   }, [
     allDayReminder,
     galleryMode,
     monthLayoutMode,
     multiUnitAlert,
+    readiness,
     recurrenceAlarm,
     roomMode,
   ]);
+  useEffect(() => {
+    if (!roomRepository) return;
+    const recover = () => roomRepository.recoverService();
+    window.addEventListener('synthetic-calendar-recover', recover);
+    return () =>
+      window.removeEventListener('synthetic-calendar-recover', recover);
+  }, [roomRepository]);
   const activeRepository =
     roomRepository ?? (largeCalendarMode ? largeCalendarRepository : undefined);
   const [filters, setFilters] = useState({
@@ -642,6 +656,7 @@ class SyntheticRoomCalendarRepository
   constructor(
     private readonly manager: boolean,
     data?: { calendars: Calendar[]; events: CalendarEvent[] },
+    private readonly readiness: string | null = null,
   ) {
     super(data ?? { calendars: [roomCalendar], events: [roomEvent] });
     this.capabilities = {
@@ -659,7 +674,32 @@ class SyntheticRoomCalendarRepository
     return this.capabilities;
   }
 
-  async listCalendarsWithAvailability() {
+  private recovered = false;
+
+  recoverService(): void {
+    this.recovered = true;
+  }
+
+  async listCalendarsWithAvailability(): Promise<CalendarListWithAvailability> {
+    const state = this.readiness;
+    if (
+      state &&
+      state !== 'personal-unavailable' &&
+      !(state === 'unavailable' && this.recovered)
+    ) {
+      const roomAvailability =
+        state === 'unconfigured'
+          ? 'unconfigured'
+          : state === 'unavailable'
+            ? 'unavailable'
+            : 'unknown';
+      return {
+        calendars: [],
+        partialAvailability: false,
+        canManageCalendarCollections: false,
+        roomAvailability,
+      };
+    }
     const calendars = await super.listCalendars();
     return {
       calendars: calendars.map((calendar) => ({
@@ -667,8 +707,9 @@ class SyntheticRoomCalendarRepository
         readOnly: !this.capabilities.canWriteEvents,
         operatorManaged: true,
       })),
-      partialAvailability: false,
+      partialAvailability: state === 'personal-unavailable',
       canManageCalendarCollections: false,
+      roomAvailability: 'ready' as const,
       roomCapabilities: this.capabilities,
     };
   }

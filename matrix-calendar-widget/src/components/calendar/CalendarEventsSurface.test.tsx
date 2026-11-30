@@ -19,11 +19,15 @@ import {
   CalendarEvent,
   InMemoryCalendarRepository,
 } from '@matrix-calendar-widget/calendar';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { PropsWithChildren } from 'react';
+import { Profiler, PropsWithChildren } from 'react';
 import { vi } from 'vitest';
-import { CalendarRepositoryProvider } from '../../calendar';
+import {
+  CalendarRepositoryProvider,
+  useInvalidateCalendarRepository,
+} from '../../calendar';
+import { GatewayCalendarRepository } from '../../calendar/GatewayCalendarRepository';
 import { CalendarEventsSurface } from './CalendarEventsSurface';
 
 const calendars: Calendar[] = [
@@ -77,6 +81,184 @@ function createWrapper(repository: InMemoryCalendarRepository) {
 }
 
 describe('<CalendarEventsSurface />', () => {
+  it('clears room content on a forbidden refresh before the personal lookup finishes', async () => {
+    const roomId = '!team:example.test';
+    const calendarId = 'https://radicale.example.test/team/calendar/';
+    let denied = false;
+    let finishPersonal!: (response: Response) => void;
+    const pendingPersonal = new Promise<Response>((resolve) => {
+      finishPersonal = resolve;
+    });
+    const json = (value: unknown) =>
+      new Response(JSON.stringify(value), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/context')) {
+        return json({
+          roomId,
+          roomCalendar: {
+            calendarId,
+            canReadEvents: true,
+            canWriteEvents: true,
+            canManageReminders: false,
+          },
+        });
+      }
+      if (url.pathname.endsWith('/calendars')) {
+        if (url.searchParams.get('target') === 'personal') {
+          return denied ? pendingPersonal : json([]);
+        }
+        return denied
+          ? new Response(null, { status: 403 })
+          : json([{ id: calendarId, name: 'Team calendar', readOnly: false }]);
+      }
+      if (url.pathname.endsWith('/events')) {
+        return json({
+          events: [{ event: { ...events[0], calendarId }, etag: '"event"' }],
+          diagnostics: [],
+        });
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+    const repository = new GatewayCalendarRepository({
+      baseUrl: 'https://widget-api.example.test',
+      roomId,
+      getAuthorizationHeader: async () => 'MX-Identity delegated',
+      fetchImpl: fetchMock,
+    });
+    let refresh = () => {};
+    const denialCommits: boolean[] = [];
+    function Refresh() {
+      refresh = useInvalidateCalendarRepository();
+      return null;
+    }
+    render(
+      <CalendarRepositoryProvider repository={repository}>
+        <Refresh />
+        <Profiler
+          id="surface"
+          onRender={() => {
+            if (
+              document.body.textContent?.includes(
+                'We couldn’t verify your access',
+              )
+            ) {
+              denialCommits.push(
+                Boolean(
+                  screen.queryByRole('dialog', { name: 'Team planning' }),
+                ),
+              );
+            }
+          }}
+        >
+          <CalendarEventsSurface
+            filters={{
+              startDate: '2026-09-25T00:00:00Z',
+              endDate: '2026-09-25T23:59:59Z',
+            }}
+            onShowMore={() => undefined}
+            view="list"
+          />
+        </Profiler>
+      </CalendarRepositoryProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Team planning/ }),
+    );
+    expect(screen.getByRole('dialog', { name: 'Team planning' })).toBeVisible();
+    denied = true;
+    act(() => refresh());
+    expect(
+      await screen.findByText(
+        'We couldn’t verify your access to this room’s calendar.',
+      ),
+    ).toBeVisible();
+    expect(denialCommits.length).toBeGreaterThan(0);
+    expect(denialCommits).not.toContain(true);
+    expect(screen.queryByText('Team calendar')).not.toBeInTheDocument();
+    expect(screen.queryByText('Team planning')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    );
+    const callsAfterDenial = fetchMock.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterDenial);
+    await act(async () => finishPersonal(json([])));
+  });
+
+  it.each(['access-denied', 'unknown'] as const)(
+    'clears previously visible room data and closes its dialog on %s',
+    async (availability) => {
+      let denied = false;
+      const listCalendarsWithAvailability = vi.fn(async () => ({
+        calendars: denied ? [] : [calendars[0]],
+        partialAvailability: false,
+        canManageCalendarCollections: false,
+        roomAvailability: denied ? availability : ('ready' as const),
+      }));
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({
+          calendars: [calendars[0]],
+          events: [events[0]],
+        }),
+        {
+          getRoomCalendarCapabilities: vi.fn().mockResolvedValue(undefined),
+          listCalendarsWithAvailability,
+          listEventsWithAvailability: vi.fn(async (ids: string[]) => ({
+            events: ids.includes('team') ? [events[0]] : [],
+            diagnostics: [],
+            partialAvailability: false,
+          })),
+        },
+      );
+      let refresh = () => {};
+      function Refresh() {
+        refresh = useInvalidateCalendarRepository();
+        return null;
+      }
+      render(
+        <CalendarRepositoryProvider repository={repository}>
+          <Refresh />
+          <CalendarEventsSurface
+            filters={{
+              startDate: '2026-09-25T00:00:00Z',
+              endDate: '2026-09-25T23:59:59Z',
+            }}
+            onShowMore={() => undefined}
+            view="list"
+          />
+        </CalendarRepositoryProvider>,
+      );
+
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Team planning/ }),
+      );
+      expect(
+        screen.getByRole('dialog', { name: 'Team planning' }),
+      ).toBeInTheDocument();
+      denied = true;
+      act(() => refresh());
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'We couldn’t verify your access',
+      );
+      expect(screen.queryByText('Team calendar')).not.toBeInTheDocument();
+      expect(screen.queryByText('Team planning')).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const callsAfterDenial = listCalendarsWithAvailability.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(listCalendarsWithAvailability).toHaveBeenCalledTimes(
+        callsAfterDenial,
+      );
+
+      denied = false;
+      act(() => refresh());
+      expect(await screen.findByText('Team planning')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    },
+  );
   it('keeps a generic compatibility notice when a mixed calendar is hidden', async () => {
     const repository = new InMemoryCalendarRepository({
       calendars: [
@@ -261,6 +443,7 @@ describe('<CalendarEventsSurface />', () => {
           calendars: [],
           partialAvailability: false,
           canManageCalendarCollections: false,
+          roomAvailability: 'unconfigured',
         }),
         listEventsWithAvailability: vi.fn().mockResolvedValue({
           events: [],
@@ -283,7 +466,7 @@ describe('<CalendarEventsSurface />', () => {
     );
 
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'A team calendar isn’t available in this room. Ask a room moderator or calendar administrator to check setup.',
+      'This room does not have a calendar yet. Ask a room moderator or calendar administrator about setup.',
     );
   });
 
