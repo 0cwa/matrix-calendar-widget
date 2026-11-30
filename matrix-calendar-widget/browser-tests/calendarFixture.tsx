@@ -42,6 +42,7 @@ import { Subject } from 'rxjs';
 import de from '../public/locales/de/translation.json';
 import en from '../public/locales/en/translation.json';
 import type {
+  CalendarListWithAvailability,
   CalendarRoomCapabilities,
   CalendarRoomReminderAlarmOption,
   CalendarRoomReminderAllDaySchedule,
@@ -613,7 +614,7 @@ class SyntheticRoomCalendarRepository
 
   private retried = false;
 
-  async listCalendarsWithAvailability() {
+  async listCalendarsWithAvailability(): Promise<CalendarListWithAvailability> {
     const state = this.readiness;
     if (
       state &&
@@ -632,7 +633,7 @@ class SyntheticRoomCalendarRepository
         partialAvailability: false,
         canManageCalendarCollections: false,
         roomAvailability,
-      } as const;
+      };
     }
     const calendars = await super.listCalendars();
     return {
