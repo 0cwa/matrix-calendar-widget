@@ -282,7 +282,13 @@ export function CalendarPrivateClientDialog({
       setConfirmationAppId(undefined);
     } catch (caught) {
       if (operationGeneration.current === requestGeneration) {
-        setError(privateClientError(caught, 'revoke'));
+        const nextError = privateClientError(caught, 'revoke');
+        if (nextError === 'permission-denied') {
+          clearOneTimeDetails();
+          setClients(undefined);
+          setConfirmationAppId(undefined);
+        }
+        setError(nextError);
       }
     } finally {
       if (operationGeneration.current === requestGeneration) {
