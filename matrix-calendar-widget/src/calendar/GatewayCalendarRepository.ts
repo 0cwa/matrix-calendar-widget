@@ -237,7 +237,10 @@ export class GatewayCalendarRepository
         ),
       );
     } else if (!(
-      calendars.length > 0 &&
+      (calendars.length > 0 ||
+        ['access-denied', 'unconfigured', 'disabled'].includes(
+          roomAvailability,
+        )) &&
       personalResult.reason instanceof CalendarRepositoryError &&
       (personalResult.reason.code === 'authentication-required' ||
         personalResult.reason.message ===
@@ -253,7 +256,9 @@ export class GatewayCalendarRepository
       personalResult.status === 'rejected' &&
       !hasRoomCalendar &&
       !(
-        roomAvailability === 'access-denied' &&
+        ['access-denied', 'unconfigured', 'disabled'].includes(
+          roomAvailability,
+        ) &&
         personalResult.reason instanceof CalendarRepositoryError &&
         personalResult.reason.message ===
           'Calendar gateway request failed with status 403'

@@ -82,12 +82,16 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
   useEffect(() => {
     let ignore = false;
 
-    setState({
-      data: [],
-      loading: true,
-      partialAvailability: false,
-      canManageCalendarCollections: false,
-    });
+    setState((current) =>
+      current.source === repository
+        ? { ...current, loading: true, error: undefined }
+        : {
+            data: [],
+            loading: true,
+            partialAvailability: false,
+            canManageCalendarCollections: false,
+          },
+    );
 
     async function loadCalendars() {
       try {
@@ -183,12 +187,17 @@ export function useCalendarEvents(
       ]),
     };
 
-    setState({
-      data: [],
-      diagnostics: [],
-      loading: true,
-      partialAvailability: false,
-    });
+    setState((current) =>
+      current.source?.repository === repository &&
+      current.source.queryKey === source.queryKey
+        ? { ...current, loading: true, error: undefined }
+        : {
+            data: [],
+            diagnostics: [],
+            loading: true,
+            partialAvailability: false,
+          },
+    );
 
     async function loadEvents() {
       try {

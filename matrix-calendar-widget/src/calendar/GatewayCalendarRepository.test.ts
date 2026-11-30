@@ -938,6 +938,44 @@ describe('GatewayCalendarRepository', () => {
     ).resolves.toMatchObject({ roomAvailability: 'unconfigured' });
   });
 
+  it.each(['unconfigured', 'disabled'] as const)(
+    'preserves %s when personal access is denied, but reports an outage',
+    async (availability) => {
+      const roomResponse = () =>
+        availability === 'unconfigured'
+          ? new Response(
+              JSON.stringify({ code: 'room-calendar-binding-missing' }),
+              { status: 404 },
+            )
+          : jsonResponse({
+              userId: '@alice:example.test',
+              roomId: '!team:example.test',
+              roomCalendar: {
+                calendarId,
+                canReadEvents: false,
+                canWriteEvents: false,
+              },
+            });
+      const makeRepository = (status: number) =>
+        new GatewayCalendarRepository({
+          baseUrl: 'https://widget-api.example.test',
+          roomId: '!team:example.test',
+          getAuthorizationHeader: async () => 'MX-Identity delegated',
+          fetchImpl: mockFetch(new Response(null, { status }), roomResponse()),
+        });
+      await expect(
+        makeRepository(403).listCalendarsWithAvailability(),
+      ).resolves.toMatchObject({
+        calendars: [],
+        roomAvailability: availability,
+        partialAvailability: false,
+      });
+      await expect(
+        makeRepository(503).listCalendarsWithAvailability(),
+      ).rejects.toThrow();
+    },
+  );
+
   it('does not treat an invalid binding as an unconfigured room', async () => {
     const repository = new GatewayCalendarRepository({
       baseUrl: 'https://widget-api.example.test',

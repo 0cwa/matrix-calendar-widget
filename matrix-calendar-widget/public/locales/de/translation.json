@@ -283,6 +283,10 @@
     "refreshing": "Kalendertermine werden aktualisiert",
     "retry": "Erneut versuchen",
     "roomAgenda": "Termine dieses Raums",
+    "roomUnconfigured": "Dieser Raum hat noch keinen Kalender. Bitte frag eine Raummoderation oder Kalenderadministration nach der Einrichtung.",
+    "roomAccessDenied": "Dein Zugriff auf den Raumkalender konnte nicht überprüft werden.",
+    "roomDisabled": "Der Raumkalender ist derzeit deaktiviert.",
+    "roomUnavailable": "Der Raumkalender konnte nicht geladen werden. Versuche es erneut.",
     "roomCalendarUnavailable": "Für diesen Raum ist kein Teamkalender verfügbar. Bitte frag einen Raum-Moderator oder Kalenderadministrator, ob die Einrichtung geprüft werden kann.",
     "roomReminder": {
       "absoluteTrigger": "Dieser Alarm ist auf eine feste UTC-Zeit eingestellt. Eine Matrix-Raumbenachrichtigung kann einer Terminverschiebung daher nicht folgen.",

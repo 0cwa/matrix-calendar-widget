@@ -20,12 +20,13 @@ import {
   CalendarRepository,
   CalendarTimeRange,
 } from '@matrix-calendar-widget/calendar';
-import { renderHook } from '@testing-library/react-hooks';
+import { act, renderHook } from '@testing-library/react-hooks';
 import { PropsWithChildren } from 'react';
 import { vi } from 'vitest';
 import {
   CalendarRepositoryProvider,
   useCalendarRepository,
+  useInvalidateCalendarRepository,
 } from './CalendarRepositoryProvider';
 import {
   useCalendarEvent,
@@ -204,6 +205,38 @@ describe('calendar repository hooks', () => {
       partialAvailability: false,
     });
     expect(listEvents).toHaveBeenNthCalledWith(2, ['team'], secondRange);
+  });
+
+  it('retains current calendars and events during invalidation and clears them on failure', async () => {
+    let rejectRefresh: (error: Error) => void = () => {};
+    const refresh = new Promise<Calendar[]>((_resolve, reject) => {
+      rejectRefresh = reject;
+    });
+    const repository = createRepository({
+      listCalendars: vi
+        .fn()
+        .mockResolvedValueOnce([calendar])
+        .mockReturnValueOnce(refresh),
+      listEvents: vi.fn().mockResolvedValue([event]),
+    });
+    const { result, waitFor } = renderHook(
+      () => ({
+        calendars: useCalendars(),
+        events: useCalendarEvents(['team'], {
+          start: '2026-09-01',
+          end: '2026-10-01',
+        }),
+        invalidate: useInvalidateCalendarRepository(),
+      }),
+      { wrapper: createWrapper(repository) },
+    );
+    await waitFor(() => expect(result.current.events.data).toEqual([event]));
+    act(() => result.current.invalidate());
+    expect(result.current.calendars.data).toEqual([calendar]);
+    expect(result.current.events.data).toEqual([event]);
+    act(() => rejectRefresh(new Error('denied')));
+    await waitFor(() => expect(result.current.calendars.data).toEqual([]));
+    expect(result.current.calendars.hasCurrentData).toBe(false);
   });
 
   it('loads privacy-safe event diagnostics from capable repositories', async () => {
