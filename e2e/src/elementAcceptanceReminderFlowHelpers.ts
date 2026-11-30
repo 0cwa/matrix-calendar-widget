@@ -879,6 +879,10 @@ export function createReminderAcceptanceHelpers(
         name: 'Matrix room notifications',
         exact: true,
       });
+      // The dialog can render before its calendar capability has resolved.
+      await settingsButton
+        .waitFor({ state: 'visible', timeout: 20_000 })
+        .catch(() => undefined);
       observation.reminderSettingsButtonCount = Math.min(
         await settingsButton.count(),
         2,
