@@ -35,7 +35,7 @@ import {
   createTheme,
 } from '@mui/material';
 import i18next from 'i18next';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { Subject } from 'rxjs';
@@ -466,6 +466,13 @@ function CalendarFixture({
     recurrenceAlarm,
     roomMode,
   ]);
+  useEffect(() => {
+    if (!roomRepository) return;
+    const recover = () => roomRepository.recoverService();
+    window.addEventListener('synthetic-calendar-recover', recover);
+    return () =>
+      window.removeEventListener('synthetic-calendar-recover', recover);
+  }, [roomRepository]);
   const activeRepository =
     roomRepository ?? (largeCalendarMode ? largeCalendarRepository : undefined);
   const [filters, setFilters] = useState({
@@ -612,16 +619,19 @@ class SyntheticRoomCalendarRepository
     return this.capabilities;
   }
 
-  private retried = false;
+  private recovered = false;
+
+  recoverService(): void {
+    this.recovered = true;
+  }
 
   async listCalendarsWithAvailability(): Promise<CalendarListWithAvailability> {
     const state = this.readiness;
     if (
       state &&
       state !== 'personal-unavailable' &&
-      !(state === 'unavailable' && this.retried)
+      !(state === 'unavailable' && this.recovered)
     ) {
-      if (state === 'unavailable') this.retried = true;
       const roomAvailability =
         state === 'unconfigured'
           ? 'unconfigured'

@@ -346,6 +346,10 @@ for (const viewport of [
         const retry = status.getByRole('button', { name: 'Retry' });
         await retry.focus();
         await expect(retry).toBeFocused();
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event('synthetic-calendar-recover'));
+        });
+        await expect(status).toBeVisible();
         await page.keyboard.press('Enter');
         await expect(status).toBeHidden();
         await expect(
