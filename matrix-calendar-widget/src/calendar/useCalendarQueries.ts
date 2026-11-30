@@ -71,7 +71,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
   const repository = useCalendarRepository();
   const revision = useCalendarRepositoryRevision();
   const [state, setState] = useState<
-    CalendarListQueryState & { source?: CalendarRepository }
+    CalendarListQueryState & { source?: CalendarRepository; hasData?: boolean }
   >({
     data: [],
     loading: true,
@@ -107,6 +107,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
                   roomCapabilities: result.roomCapabilities,
                   roomAvailability: result.roomAvailability,
                   source: repository,
+                  hasData: true,
                 });
               }
             })
@@ -124,6 +125,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
             roomCapabilities: result.roomCapabilities,
             roomAvailability: result.roomAvailability,
             source: repository,
+            hasData: true,
           });
         }
       } catch (error: unknown) {
@@ -135,6 +137,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
             partialAvailability: false,
             canManageCalendarCollections: false,
             roomCapabilities: undefined,
+            source: repository,
           });
         }
       }
@@ -147,9 +150,18 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
     };
   }, [repository, revision]);
 
-  const { source, ...result } = state;
+  const { source, hasData, ...result } = state;
 
-  return { ...result, hasCurrentData: source === repository };
+  if (source !== repository) {
+    return {
+      data: [],
+      loading: true,
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+      hasCurrentData: false,
+    };
+  }
+  return { ...result, hasCurrentData: hasData === true };
 }
 
 export function useCalendarEvents(

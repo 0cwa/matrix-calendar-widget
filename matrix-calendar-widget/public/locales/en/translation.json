@@ -282,12 +282,9 @@
     },
     "refreshing": "Refreshing calendar events",
     "retry": "Retry",
-    "roomAgenda": "This room’s agenda",
-    "roomUnconfigured": "This room does not have a calendar yet. Ask a room moderator or calendar administrator about setup.",
     "roomAccessDenied": "We couldn’t verify your access to this room’s calendar.",
+    "roomAgenda": "This room’s agenda",
     "roomDisabled": "The room calendar is currently disabled.",
-    "roomUnavailable": "The room calendar could not be loaded. Try again.",
-    "roomCalendarUnavailable": "A team calendar isn’t available in this room. Ask a room moderator or calendar administrator to check setup.",
     "roomReminder": {
       "absoluteTrigger": "This alert is set to an exact UTC time, so a Matrix room notification cannot follow the event if it moves.",
       "action": "Matrix room notifications",
@@ -375,6 +372,8 @@
       "wholeRoom": "Whole room",
       "wholeRoomPreview": "everyone in this room"
     },
+    "roomUnavailable": "The room calendar could not be loaded. Try again.",
+    "roomUnconfigured": "This room does not have a calendar yet. Ask a room moderator or calendar administrator about setup.",
     "unsupportedOccurrenceProjection_one": "One event has recurrence or timezone data that the current renderer cannot safely display.",
     "unsupportedOccurrenceProjection_other": "Some events have recurrence or timezone data that the current renderer cannot safely display. Affected events: {{count}}.",
     "unsupportedRangeRecurrence_one": "The current renderer cannot safely display series with THISANDFUTURE range overrides. Affected series: {{count}}.",

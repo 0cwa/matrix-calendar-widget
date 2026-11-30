@@ -207,16 +207,29 @@ export class GatewayCalendarRepository
               }),
             ),
           );
-        } catch {
-          roomAvailability = 'unavailable';
+        } catch (error) {
+          if (error instanceof RoomCalendarBindingMissingError) {
+            roomAvailability = 'unconfigured';
+          } else if (
+            error instanceof CalendarRepositoryError &&
+            error.message === 'Calendar gateway request failed with status 403'
+          ) {
+            roomAvailability = 'access-denied';
+          } else {
+            roomAvailability = 'unavailable';
+          }
         }
       } else {
-        roomAvailability = 'disabled';
+        roomAvailability = 'unknown';
         roomCapabilities = capabilities;
       }
     }
 
-    if (calendars.length > 0 && onRoomReady) {
+    if (
+      onRoomReady &&
+      (calendars.length > 0 ||
+        ['access-denied', 'unconfigured', 'unknown'].includes(roomAvailability))
+    ) {
       onRoomReady({
         calendars: [...calendars],
         partialAvailability,
@@ -238,7 +251,7 @@ export class GatewayCalendarRepository
       );
     } else if (!(
       (calendars.length > 0 ||
-        ['access-denied', 'unconfigured', 'disabled'].includes(
+        ['access-denied', 'unconfigured', 'disabled', 'unknown'].includes(
           roomAvailability,
         )) &&
       personalResult.reason instanceof CalendarRepositoryError &&
@@ -256,7 +269,7 @@ export class GatewayCalendarRepository
       personalResult.status === 'rejected' &&
       !hasRoomCalendar &&
       !(
-        ['access-denied', 'unconfigured', 'disabled'].includes(
+        ['access-denied', 'unconfigured', 'disabled', 'unknown'].includes(
           roomAvailability,
         ) &&
         personalResult.reason instanceof CalendarRepositoryError &&

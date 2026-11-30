@@ -609,6 +609,57 @@ describe('GatewayCalendarRepository', () => {
     },
   );
 
+  it.each(['context-denied', 'list-denied', 'list-unconfigured'] as const)(
+    'publishes %s before a pending personal lookup finishes',
+    async (scenario) => {
+      let finishPersonal!: (response: Response) => void;
+      const personal = new Promise<Response>((resolve) => {
+        finishPersonal = resolve;
+      });
+      const response =
+        scenario === 'list-unconfigured'
+          ? new Response(
+              JSON.stringify({ code: 'room-calendar-binding-missing' }),
+              { status: 404 },
+            )
+          : new Response(null, { status: 403 });
+      const fetchMock = vi.fn().mockReturnValueOnce(personal);
+      if (scenario === 'context-denied') {
+        fetchMock.mockResolvedValueOnce(response);
+      } else {
+        fetchMock.mockResolvedValueOnce(
+          jsonResponse({
+            roomId: '!team:example.test',
+            roomCalendar: {
+              calendarId,
+              canReadEvents: true,
+              canWriteEvents: false,
+            },
+          }),
+        );
+        fetchMock.mockResolvedValueOnce(response);
+      }
+      const repository = new GatewayCalendarRepository({
+        baseUrl: 'https://widget-api.example.test',
+        roomId: '!team:example.test',
+        getAuthorizationHeader: async () => 'MX-Identity delegated',
+        fetchImpl: fetchMock,
+      });
+      const callback = vi.fn();
+      const result = repository.listCalendarsWithAvailability(callback);
+      await vi.waitFor(() => expect(callback).toHaveBeenCalled());
+      expect(callback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          calendars: [],
+          roomAvailability:
+            scenario === 'list-unconfigured' ? 'unconfigured' : 'access-denied',
+        }),
+      );
+      finishPersonal(jsonResponse([]));
+      await result;
+    },
+  );
+
   it('keeps the available room calendar when personal listing fails', async () => {
     const fetchMock = mockFetch(
       new Response('', { status: 503 }),
@@ -938,7 +989,7 @@ describe('GatewayCalendarRepository', () => {
     ).resolves.toMatchObject({ roomAvailability: 'unconfigured' });
   });
 
-  it.each(['unconfigured', 'disabled'] as const)(
+  it.each(['unconfigured', 'unknown'] as const)(
     'preserves %s when personal access is denied, but reports an outage',
     async (availability) => {
       const roomResponse = () =>
