@@ -641,6 +641,22 @@ describe('<CalendarEventsSurface />', () => {
     const details = await screen.findByRole('dialog', {
       name: roomEvent.title,
     });
+    await waitFor(() => {
+      expect(
+        repository.listCalendarsWithAvailability.mock.calls.length,
+      ).toBeGreaterThan(1);
+      expect(pendingRefreshes).toHaveLength(1);
+    });
+    expect(screen.getByText('Event saved in Team calendar.')).toBeVisible();
+    expect(within(details).getByRole('button', { name: 'Edit' })).toBeEnabled();
+    expect(
+      within(details).getByRole('button', { name: 'Delete' }),
+    ).toBeEnabled();
+    expect(
+      await within(details).findByRole('button', {
+        name: 'Close Matrix room notifications',
+      }),
+    ).toHaveAttribute('aria-expanded', 'true');
     const sameRoomCallCount =
       repository.listCalendarsWithAvailability.mock.calls.length;
     act(() => invalidateCalendars?.());

@@ -562,6 +562,11 @@ export function CalendarEventsSurface({
             event={selectedEvent.event}
             openRoomReminderSettings={selectedEvent.openRoomReminderSettings}
             expectedRoomId={selectedEvent.expectedRoomId}
+            calendarSnapshot={
+              selectedEvent.openRoomReminderSettings
+                ? { repository: calendarRepository, state: calendars }
+                : undefined
+            }
             recurrenceId={selectedEvent.recurrenceId}
             sourceEvent={selectedEvent.sourceEvent}
             viewerTimezone={viewerTimezone}

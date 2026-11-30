@@ -241,6 +241,61 @@ describe('<CalendarEventDetailsDialog />', () => {
     ).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('does not reuse the Surface snapshot after its own calendar read fails', async () => {
+    const capabilities: CalendarRoomCapabilities = {
+      calendarId: 'matrix-calendar-target://room/room-calendar',
+      roomId: '!authorized-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    };
+    const { repository, roomEvent } =
+      createRoomCalendarRepository(capabilities);
+    let rejectCalendarRead!: (error: Error) => void;
+    repository.listCalendarsWithAvailability.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCalendarRead = reject;
+        }),
+    );
+    const onClose = vi.fn();
+    render(
+      <CalendarEventDetailsDialog
+        event={roomEvent}
+        expectedRoomId={capabilities.roomId}
+        calendarSnapshot={{
+          repository,
+          state: {
+            data: [
+              {
+                ...calendar,
+                id: capabilities.calendarId,
+                name: 'Room calendar',
+                operatorManaged: true,
+              },
+            ],
+            loading: false,
+            partialAvailability: false,
+            canManageCalendarCollections: false,
+            roomCapabilities: capabilities,
+            hasCurrentData: true,
+          },
+        }}
+        onClose={onClose}
+        openRoomReminderSettings
+      />,
+      { wrapper: createWrapper(repository) },
+    );
+
+    expect(
+      await screen.findByText('Event saved in Room calendar.'),
+    ).toBeVisible();
+    await act(async () => {
+      rejectCalendarRead(new Error('calendar access denied'));
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
   it('keeps an open reminder draft through a delayed same-room calendar refresh', async () => {
     const capabilities: CalendarRoomCapabilities = {
       calendarId: 'matrix-calendar-target://room/room-calendar',

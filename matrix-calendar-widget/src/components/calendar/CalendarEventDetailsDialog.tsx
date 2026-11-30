@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { CalendarRepository } from '@matrix-calendar-widget/calendar';
 import {
   boundCalendarEventExternalLinkLabel,
   CalendarEvent,
@@ -50,6 +51,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { CalendarListQueryState } from '../../calendar';
 import {
   isCalendarRoomReminderRepository,
   useCalendarRepository,
@@ -77,6 +79,7 @@ export function CalendarEventDetailsDialog({
   onSourceEventChange,
   openRoomReminderSettings = false,
   expectedRoomId,
+  calendarSnapshot,
   onClose,
   viewerTimezone = DateTime.local().zoneName ?? 'UTC',
 }: {
@@ -90,17 +93,47 @@ export function CalendarEventDetailsDialog({
   openRoomReminderSettings?: boolean;
   /** Room identity captured when the user requested the handoff. */
   expectedRoomId?: string;
+  /** Current authorized Surface result, reused while this dialog's read starts. */
+  calendarSnapshot?: {
+    repository: CalendarRepository;
+    state: CalendarListQueryState & { hasCurrentData: boolean };
+  };
   onClose: () => void;
   viewerTimezone?: string;
 }) {
   const { i18n, t } = useTranslation();
-  const calendars = useCalendars();
   const repository = useCalendarRepository();
+  const queriedCalendars = useCalendars();
   const deleteEvent = useDeleteCalendarEvent();
   const updateEvent = useUpdateCalendarEvent();
   const [currentEvent, setCurrentEvent] = useState(event);
   const [currentSourceEvent, setCurrentSourceEvent] = useState(sourceEvent);
   const [currentRecurrenceId, setCurrentRecurrenceId] = useState(recurrenceId);
+  const snapshotState = calendarSnapshot?.state;
+  const snapshotCapabilities = snapshotState?.roomCapabilities;
+  const canUseCalendarSnapshot = Boolean(
+    openRoomReminderSettings &&
+    expectedRoomId &&
+    currentSourceEvent &&
+    calendarSnapshot?.repository === repository &&
+    snapshotState?.hasCurrentData &&
+    snapshotCapabilities?.roomId === expectedRoomId &&
+    snapshotCapabilities.calendarId === currentSourceEvent.calendarId &&
+    snapshotCapabilities.canReadEvents &&
+    snapshotCapabilities.canManageReminders &&
+    snapshotState.data.some(
+      (calendar) =>
+        calendar.id === currentSourceEvent.calendarId &&
+        calendar.operatorManaged === true,
+    ),
+  );
+  const calendars =
+    queriedCalendars.loading &&
+    !queriedCalendars.hasCurrentData &&
+    canUseCalendarSnapshot &&
+    snapshotState
+      ? snapshotState
+      : queriedCalendars;
   const [editing, setEditing] = useState(false);
   const [reminderDraftState, setReminderDraftState] = useState({
     dirty: false,
