@@ -35,7 +35,7 @@ import {
   createTheme,
 } from '@mui/material';
 import i18next from 'i18next';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { Subject } from 'rxjs';
@@ -52,7 +52,10 @@ import type {
   CalendarRoomReminderTarget,
   CalendarTargetAvailabilityRepository,
 } from '../src/calendar';
-import { CalendarRepositoryProvider } from '../src/calendar';
+import {
+  CalendarRepositoryProvider,
+  useInvalidateCalendarRepository,
+} from '../src/calendar';
 import { CalendarEventDetailsDialog } from '../src/components/calendar/CalendarEventDetailsDialog';
 import { CalendarEventsCalendar } from '../src/components/calendar/CalendarEventsCalendar';
 import { CalendarEventsList } from '../src/components/calendar/CalendarEventsList';
@@ -126,6 +129,12 @@ declare global {
     __updateSyntheticRoomMember: (event: StateEvent) => void;
     __syntheticRoomReminderTarget?: CalendarRoomReminderTarget;
     __syntheticRoomReminderSchedule?: CalendarRoomReminderAllDaySchedule;
+    __syntheticEventCreateCount?: number;
+    __syntheticReminderSaveAttempts?: number;
+    __syntheticReminderSaveCount?: number;
+    __syntheticCalendarRefreshPending?: boolean;
+    __finishSyntheticCalendarRefresh?: () => void;
+    __triggerSyntheticCalendarRefresh?: () => void;
   }
 }
 window.__updateSyntheticRoomMember = (event) => {
@@ -406,6 +415,7 @@ function CalendarFixture({
     if (
       roomMode !== 'room-read-only' &&
       roomMode !== 'room-manager' &&
+      roomMode !== 'room-create-handoff' &&
       !galleryMode
     ) {
       return undefined;
@@ -478,6 +488,16 @@ function CalendarFixture({
   }
 
   if (activeRepository) {
+    if (roomMode === 'room-create-handoff') {
+      return (
+        <CalendarRepositoryProvider repository={activeRepository}>
+          <main data-testid="home-root" style={{ height: '100vh' }}>
+            <CalendarHome />
+            <SyntheticCalendarRefreshDriver />
+          </main>
+        </CalendarRepositoryProvider>
+      );
+    }
     return (
       <CalendarRepositoryProvider repository={activeRepository}>
         <main
@@ -583,6 +603,8 @@ class SyntheticRoomCalendarRepository
     string,
     CalendarRoomReminderConfiguration
   >();
+  private reminderSaveAttempts = 0;
+  private calendarListCalls = 0;
 
   constructor(
     private readonly manager: boolean,
@@ -604,7 +626,32 @@ class SyntheticRoomCalendarRepository
     return this.capabilities;
   }
 
+  async createEvent(
+    calendarId: CalendarId,
+    input: Parameters<InMemoryCalendarRepository['createEvent']>[1],
+  ) {
+    window.__syntheticEventCreateCount =
+      (window.__syntheticEventCreateCount ?? 0) + 1;
+    return super.createEvent(calendarId, input);
+  }
+
   async listCalendarsWithAvailability() {
+    this.calendarListCalls += 1;
+    if (
+      this.calendarListCalls > 1 &&
+      new URLSearchParams(window.location.search).get(
+        'delay-calendar-refresh',
+      ) === '1'
+    ) {
+      window.__syntheticCalendarRefreshPending = true;
+      await new Promise<void>((resolve) => {
+        window.__finishSyntheticCalendarRefresh = () => {
+          window.__syntheticCalendarRefreshPending = false;
+          window.__finishSyntheticCalendarRefresh = undefined;
+          resolve();
+        };
+      });
+    }
     const calendars = await super.listCalendars();
     return {
       calendars: calendars.map((calendar) => ({
@@ -634,19 +681,25 @@ class SyntheticRoomCalendarRepository
     eventId: string,
   ): Promise<CalendarRoomReminderAlarmOption[]> {
     const event = await super.getEvent(calendarId, eventId);
-    if (event.uid !== roomAlarmOption.eventUid) {
-      return [];
-    }
+    const option = {
+      ...roomAlarmOption,
+      eventUid: event.uid,
+      alarmUid:
+        event.uid === roomEvent.uid
+          ? roomAlarmOption.alarmUid
+          : `synthetic-room-alarm-${event.id}`,
+      ...(event.alarm ? { trigger: event.alarm.trigger } : {}),
+    };
     if (event.timing.type === 'all-day') {
       return [
         {
-          ...roomAlarmOption,
+          ...option,
           timingType: 'all-day',
           requiresAllDaySchedule: true,
         },
       ];
     }
-    return [roomAlarmOption];
+    return [option];
   }
 
   async listRoomReminderRecipients(): Promise<CalendarRoomReminderRecipient[]> {
@@ -671,9 +724,22 @@ class SyntheticRoomCalendarRepository
     allDaySchedule: CalendarRoomReminderAllDaySchedule | null,
   ): Promise<CalendarRoomReminderConfiguration> {
     const event = await super.getEvent(calendarId, eventId);
+    this.reminderSaveAttempts += 1;
+    window.__syntheticReminderSaveAttempts = this.reminderSaveAttempts;
+    if (
+      new URLSearchParams(window.location.search).get('fail-first-reminder') ===
+        '1' &&
+      this.reminderSaveAttempts === 1
+    ) {
+      throw new Error('Synthetic reminder save failure');
+    }
+    const expectedAlarmUid =
+      event.uid === roomEvent.uid
+        ? roomAlarmOption.alarmUid
+        : `synthetic-room-alarm-${event.id}`;
     if (
       !this.manager ||
-      alarmUid !== roomAlarmOption.alarmUid ||
+      alarmUid !== expectedAlarmUid ||
       recurrenceId !== roomAlarmOption.recurrenceId
     ) {
       throw new Error('Synthetic room reminder is unavailable');
@@ -693,6 +759,8 @@ class SyntheticRoomCalendarRepository
       revision: 1,
     };
     this.reminderConfigurations.set(alarmUid, configuration);
+    window.__syntheticReminderSaveCount =
+      (window.__syntheticReminderSaveCount ?? 0) + 1;
     window.__syntheticRoomReminderTarget = target;
     window.__syntheticRoomReminderSchedule = allDaySchedule ?? undefined;
     return configuration;
@@ -706,6 +774,17 @@ class SyntheticRoomCalendarRepository
     }
     this.reminderConfigurations.delete(identity.alarmUid);
   }
+}
+
+function SyntheticCalendarRefreshDriver() {
+  const invalidate = useInvalidateCalendarRepository();
+  useEffect(() => {
+    window.__triggerSyntheticCalendarRefresh = invalidate;
+    return () => {
+      window.__triggerSyntheticCalendarRefresh = undefined;
+    };
+  }, [invalidate]);
+  return null;
 }
 
 function observeLargeCalendarRender(view: 'list' | 'month'): void {

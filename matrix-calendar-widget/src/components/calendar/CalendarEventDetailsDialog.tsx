@@ -71,6 +71,8 @@ export function CalendarEventDetailsDialog({
   sourceEvent = event,
   recurrenceId,
   onSourceEventChange,
+  openRoomReminderSettings = false,
+  expectedRoomId,
   onClose,
   viewerTimezone = DateTime.local().zoneName ?? 'UTC',
 }: {
@@ -80,6 +82,10 @@ export function CalendarEventDetailsDialog({
   /** Original recurrence identity for the selected projected occurrence. */
   recurrenceId?: CalendarEventDateTime;
   onSourceEventChange?: (sourceEvent: CalendarEvent) => void;
+  /** Opens reminder settings after an explicit create-to-reminder handoff. */
+  openRoomReminderSettings?: boolean;
+  /** Room identity captured when the user requested the handoff. */
+  expectedRoomId?: string;
   onClose: () => void;
   viewerTimezone?: string;
 }) {
@@ -122,6 +128,16 @@ export function CalendarEventDetailsDialog({
     revision: number;
   }>();
   const reminderSettingsRequestRevision = useRef(0);
+  const openedHandoffKey = useRef<string>();
+  const handoffContext = useRef<
+    | {
+        key: string;
+        roomId: string;
+        calendarId: string;
+        roomName?: string;
+      }
+    | undefined
+  >();
   const eventDetailsDialogRef = useRef<HTMLDivElement>(null);
   const getEventDetailsDialogElement = useCallback(
     () => eventDetailsDialogRef.current,
@@ -257,6 +273,9 @@ export function CalendarEventDetailsDialog({
     calendars.roomCapabilities?.canWriteEvents === true &&
     eventCalendar?.readOnly !== true,
   );
+  const currentHandoffKey = currentSourceEvent
+    ? `${currentSourceEvent.calendarId}\u0000${currentSourceEvent.id}\u0000${currentSourceEvent.uid}`
+    : undefined;
   const reminderSettingsOpenRequest =
     currentSourceEvent &&
     requestedReminderSettings?.calendarId === currentSourceEvent.calendarId &&
@@ -266,6 +285,102 @@ export function CalendarEventDetailsDialog({
     requestedReminderSettings.repository === repository
       ? requestedReminderSettings.revision
       : 0;
+  useEffect(() => {
+    if (
+      !openRoomReminderSettings ||
+      !expectedRoomId ||
+      !currentSourceEvent ||
+      !currentHandoffKey ||
+      handoffContext.current?.key === currentHandoffKey
+    ) {
+      return;
+    }
+    handoffContext.current = {
+      key: currentHandoffKey,
+      roomId: expectedRoomId,
+      calendarId: currentSourceEvent.calendarId,
+      roomName: eventCalendar?.name,
+    };
+  }, [
+    currentHandoffKey,
+    currentSourceEvent,
+    eventCalendar?.name,
+    expectedRoomId,
+    openRoomReminderSettings,
+  ]);
+  useEffect(() => {
+    const roomId = calendars.roomCapabilities?.roomId;
+    if (
+      !openRoomReminderSettings ||
+      !canManageRoomReminders ||
+      !currentSourceEvent ||
+      !roomId
+    ) {
+      return;
+    }
+    const handoffKey = `${currentSourceEvent.calendarId}\u0000${currentSourceEvent.id}\u0000${currentSourceEvent.uid}`;
+    handoffContext.current = {
+      key: handoffKey,
+      roomId,
+      calendarId: currentSourceEvent.calendarId,
+      roomName: eventCalendar?.name,
+    };
+    if (openedHandoffKey.current === handoffKey) return;
+    openedHandoffKey.current = handoffKey;
+    const revision = ++reminderSettingsRequestRevision.current;
+    setRequestedReminderSettings({
+      calendarId: currentSourceEvent.calendarId,
+      eventId: currentSourceEvent.id,
+      eventUid: currentSourceEvent.uid,
+      repository,
+      roomId,
+      revision,
+    });
+  }, [
+    canManageRoomReminders,
+    calendars.roomCapabilities?.roomId,
+    currentSourceEvent,
+    eventCalendar?.name,
+    openRoomReminderSettings,
+    repository,
+  ]);
+  useEffect(() => {
+    const context = handoffContext.current;
+    if (!openRoomReminderSettings || !context || calendars.loading) return;
+    if (
+      currentHandoffKey !== context.key ||
+      calendars.roomCapabilities?.roomId !== context.roomId ||
+      calendars.roomCapabilities?.calendarId !== context.calendarId ||
+      calendars.roomCapabilities?.canReadEvents !== true ||
+      calendars.roomCapabilities?.canManageReminders !== true
+    ) {
+      discardReminderDrafts.current();
+      onClose();
+    }
+  }, [
+    calendars.loading,
+    calendars.roomCapabilities,
+    currentHandoffKey,
+    onClose,
+    openRoomReminderSettings,
+  ]);
+  const preserveReminderControlDuringRefresh = Boolean(
+    openRoomReminderSettings &&
+    calendars.loading &&
+    handoffContext.current?.key === currentHandoffKey,
+  );
+  const roomReminderControlVisible =
+    canManageRoomReminders || preserveReminderControlDuringRefresh;
+  const roomReminderControlRoomId =
+    calendars.roomCapabilities?.roomId ??
+    (preserveReminderControlDuringRefresh
+      ? handoffContext.current?.roomId
+      : undefined);
+  const activeHandoffContext = handoffContext.current;
+  const handoffRoomName =
+    activeHandoffContext && activeHandoffContext.key === currentHandoffKey
+      ? (eventCalendar?.name ?? activeHandoffContext.roomName)
+      : eventCalendar?.name;
   const canMutate = Boolean(eventCalendar && !eventCalendar.readOnly);
   const deletesRecurringSeries = Boolean(
     currentSourceEvent?.recurrence?.rrule ||
@@ -510,6 +625,16 @@ export function CalendarEventDetailsDialog({
                   </Alert>
                 )}
 
+                {openRoomReminderSettings && handoffRoomName && (
+                  <Alert severity="success">
+                    {t(
+                      'calendarEvents.details.eventSavedInRoom',
+                      'Event saved in {{roomName}}.',
+                      { roomName: handoffRoomName },
+                    )}
+                  </Alert>
+                )}
+
                 {missingOccurrenceSelectionKey && (
                   <Alert severity="warning">
                     {t(
@@ -730,14 +855,14 @@ export function CalendarEventDetailsDialog({
                   </Stack>
                 )}
 
-                {currentSourceEvent && canManageRoomReminders && (
+                {currentSourceEvent && roomReminderControlVisible && (
                   <CalendarRoomReminderControl
                     calendarId={currentSourceEvent.calendarId}
                     canManageReminders
                     eventId={currentSourceEvent.id}
                     eventUid={currentEvent.uid}
                     eventTiming={currentEvent.timing}
-                    roomId={calendars.roomCapabilities?.roomId}
+                    roomId={roomReminderControlRoomId}
                     isRecurringSeries={Boolean(
                       currentSourceEvent.recurrence?.rrule ||
                       currentSourceEvent.recurrence?.rdates?.length,
@@ -833,6 +958,11 @@ export function CalendarEventDetailsDialog({
       {currentEvent && (
         <CalendarEventEditorDialog
           calendars={calendars.data}
+          roomCalendarId={
+            canSaveAndConfigureRoomReminders
+              ? calendars.roomCapabilities?.calendarId
+              : undefined
+          }
           event={currentSourceEvent}
           onSaveAndConfigureRoomReminders={
             canSaveAndConfigureRoomReminders
