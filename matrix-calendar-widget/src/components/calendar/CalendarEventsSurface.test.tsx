@@ -21,7 +21,7 @@ import {
 } from '@matrix-calendar-widget/calendar';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { PropsWithChildren } from 'react';
+import { Profiler, PropsWithChildren } from 'react';
 import { vi } from 'vitest';
 import {
   CalendarRepositoryProvider,
@@ -129,6 +129,7 @@ describe('<CalendarEventsSurface />', () => {
       fetchImpl: fetchMock,
     });
     let refresh = () => {};
+    const denialCommits: boolean[] = [];
     function Refresh() {
       refresh = useInvalidateCalendarRepository();
       return null;
@@ -136,14 +137,31 @@ describe('<CalendarEventsSurface />', () => {
     render(
       <CalendarRepositoryProvider repository={repository}>
         <Refresh />
-        <CalendarEventsSurface
-          filters={{
-            startDate: '2026-09-25T00:00:00Z',
-            endDate: '2026-09-25T23:59:59Z',
+        <Profiler
+          id="surface"
+          onRender={() => {
+            if (
+              document.body.textContent?.includes(
+                'We couldn’t verify your access',
+              )
+            ) {
+              denialCommits.push(
+                Boolean(
+                  screen.queryByRole('dialog', { name: 'Team planning' }),
+                ),
+              );
+            }
           }}
-          onShowMore={() => undefined}
-          view="list"
-        />
+        >
+          <CalendarEventsSurface
+            filters={{
+              startDate: '2026-09-25T00:00:00Z',
+              endDate: '2026-09-25T23:59:59Z',
+            }}
+            onShowMore={() => undefined}
+            view="list"
+          />
+        </Profiler>
       </CalendarRepositoryProvider>,
     );
 
@@ -158,6 +176,8 @@ describe('<CalendarEventsSurface />', () => {
         'We couldn’t verify your access to this room’s calendar.',
       ),
     ).toBeVisible();
+    expect(denialCommits.length).toBeGreaterThan(0);
+    expect(denialCommits).not.toContain(true);
     expect(screen.queryByText('Team calendar')).not.toBeInTheDocument();
     expect(screen.queryByText('Team planning')).not.toBeInTheDocument();
     await waitFor(() =>

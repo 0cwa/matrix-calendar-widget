@@ -501,47 +501,46 @@ export function CalendarEventsSurface({
           </>
         )}
 
-        <CalendarEventDetailsDialog
-          event={
-            calendars.hasCurrentData &&
-            calendars.data.some(
-              ({ id }) => id === selectedEvent?.event.calendarId,
-            )
-              ? selectedEvent?.event
-              : undefined
-          }
-          recurrenceId={selectedEvent?.recurrenceId}
-          sourceEvent={selectedEvent?.sourceEvent}
-          viewerTimezone={viewerTimezone}
-          onSourceEventChange={(sourceEvent) =>
-            setSelectedEvent((current) => {
-              if (
-                !current ||
-                current.sourceEvent.id !== sourceEvent.id ||
-                current.sourceEvent.calendarId !== sourceEvent.calendarId
-              ) {
-                return current;
-              }
+        {selectedEvent &&
+          calendars.hasCurrentData &&
+          calendars.data.some(
+            ({ id }) => id === selectedEvent.event.calendarId,
+          ) && (
+            <CalendarEventDetailsDialog
+              event={selectedEvent.event}
+              recurrenceId={selectedEvent?.recurrenceId}
+              sourceEvent={selectedEvent?.sourceEvent}
+              viewerTimezone={viewerTimezone}
+              onSourceEventChange={(sourceEvent) =>
+                setSelectedEvent((current) => {
+                  if (
+                    !current ||
+                    current.sourceEvent.id !== sourceEvent.id ||
+                    current.sourceEvent.calendarId !== sourceEvent.calendarId
+                  ) {
+                    return current;
+                  }
 
-              // Reproject from the saved resource so occurrence selections keep
-              // their original recurrence identity and projected timing.
-              const selectedEvent = current.recurrenceId
-                ? projectCalendarEventOccurrenceByRecurrenceId(
+                  // Reproject from the saved resource so occurrence selections keep
+                  // their original recurrence identity and projected timing.
+                  const selectedEvent = current.recurrenceId
+                    ? projectCalendarEventOccurrenceByRecurrenceId(
+                        sourceEvent,
+                        current.recurrenceId,
+                        viewerTimezone,
+                      )?.event
+                    : sourceEvent;
+
+                  return {
+                    ...current,
+                    event: selectedEvent ?? current.event,
                     sourceEvent,
-                    current.recurrenceId,
-                    viewerTimezone,
-                  )?.event
-                : sourceEvent;
-
-              return {
-                ...current,
-                event: selectedEvent ?? current.event,
-                sourceEvent,
-              };
-            })
-          }
-          onClose={() => setSelectedEvent(undefined)}
-        />
+                  };
+                })
+              }
+              onClose={() => setSelectedEvent(undefined)}
+            />
+          )}
       </>
     );
   };
