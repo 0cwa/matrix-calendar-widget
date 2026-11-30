@@ -24,11 +24,12 @@ import {
   CalendarRepository,
   CalendarTimeRange,
 } from '@matrix-calendar-widget/calendar';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isCalendarEventDiagnosticsRepository } from './CalendarEventListDiagnosticsRepository';
 import {
   useCalendarRepository,
   useCalendarRepositoryRevision,
+  useRoomNameUpdate,
 } from './CalendarRepositoryProvider';
 import {
   isCalendarTargetAvailabilityRepository,
@@ -70,8 +71,15 @@ function asError(error: unknown): Error {
 export function useCalendars(): CalendarListQueryState & CurrentQueryData {
   const repository = useCalendarRepository();
   const revision = useCalendarRepositoryRevision();
+  const roomNameUpdate = useRoomNameUpdate();
+  const latestRoomNameUpdate = useRef(roomNameUpdate);
+  latestRoomNameUpdate.current = roomNameUpdate;
   const [state, setState] = useState<
-    CalendarListQueryState & { source?: CalendarRepository; hasData?: boolean }
+    CalendarListQueryState & {
+      source?: CalendarRepository;
+      hasData?: boolean;
+      updateAtLoad?: typeof roomNameUpdate;
+    }
   >({
     data: [],
     loading: true,
@@ -81,6 +89,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
 
   useEffect(() => {
     let ignore = false;
+    const updateAtLoad = latestRoomNameUpdate.current;
 
     setState((current) =>
       current.source === repository
@@ -107,6 +116,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
                   roomCapabilities: result.roomCapabilities,
                   roomAvailability: result.roomAvailability,
                   source: repository,
+                  updateAtLoad,
                   hasData: true,
                 });
               }
@@ -125,6 +135,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
             roomCapabilities: result.roomCapabilities,
             roomAvailability: result.roomAvailability,
             source: repository,
+            updateAtLoad,
             hasData: true,
           });
         }
@@ -150,8 +161,7 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
     };
   }, [repository, revision]);
 
-  const { source, hasData, ...result } = state;
-
+  const { source, hasData, updateAtLoad, ...result } = state;
   if (source !== repository) {
     return {
       data: [],
@@ -161,7 +171,21 @@ export function useCalendars(): CalendarListQueryState & CurrentQueryData {
       hasCurrentData: false,
     };
   }
-  return { ...result, hasCurrentData: hasData === true };
+  const hasCurrentData = hasData === true;
+  let data = result.data;
+  if (
+    hasCurrentData &&
+    roomNameUpdate?.repository === repository &&
+    roomNameUpdate !== updateAtLoad
+  ) {
+    const updated = roomNameUpdate.calendar;
+    data = data.map((calendar) =>
+      calendar.id === updated.id
+        ? { ...calendar, name: updated.name }
+        : calendar,
+    );
+  }
+  return { ...result, data, hasCurrentData };
 }
 
 export function useCalendarEvents(

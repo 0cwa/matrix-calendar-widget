@@ -58,7 +58,11 @@ import {
   useUpdateCalendarEvent,
 } from '../../calendar';
 import { ConfirmDeleteDialog } from '../common/ConfirmDeleteDialog';
-import { CalendarColorDot, eventCalendarIdentities } from './CalendarColorDot';
+import {
+  CalendarColorDot,
+  calendarDisplayName,
+  eventCalendarIdentities,
+} from './CalendarColorDot';
 import { CalendarEventDetailsSchedule } from './CalendarEventDetailsSchedule';
 import { CalendarEventEditorDialog } from './CalendarEventEditorDialog';
 import { CalendarRoomReminderControl } from './CalendarRoomReminderControl';
@@ -531,7 +535,9 @@ export function CalendarEventDetailsDialog({
                             ringColor="currentColor"
                           />
                         )}
-                        <Typography>{eventCalendar.name}</Typography>
+                        <Typography>
+                          {calendarDisplayName(eventCalendar, calendars.data)}
+                        </Typography>
                       </Stack>
                     </DetailField>
                   )}

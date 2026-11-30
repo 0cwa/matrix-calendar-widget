@@ -44,6 +44,7 @@ import {
   useInvalidateCalendarRepository,
   visibleRangeForView,
 } from '../../calendar';
+import { calendarDisplayName } from './CalendarColorDot';
 import { CalendarEventDetailsDialog } from './CalendarEventDetailsDialog';
 import { CalendarEventsCalendar } from './CalendarEventsCalendar';
 import {
@@ -468,7 +469,7 @@ export function CalendarEventsSurface({
                           }}
                         />
                       )}
-                      {calendar.name}
+                      {calendarDisplayName(calendar, calendars.data)}
                     </>
                   }
                 />

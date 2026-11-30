@@ -24,6 +24,7 @@ import {
 import type { WidgetApi } from '@matrix-widget-toolkit/api';
 import { WidgetApiMockProvider } from '@matrix-widget-toolkit/react';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -33,7 +34,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { Settings } from 'luxon';
 import { PropsWithChildren } from 'react';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import { axe } from 'vitest-axe';
 import {
@@ -205,6 +206,88 @@ function createRoomCalendarRepository(
 }
 
 describe('<CalendarEventDetailsDialog />', () => {
+  it('keeps an unsaved notification draft when the room is renamed', async () => {
+    const roomId = '!authorized-room:example.test';
+    const { repository, roomEvent } = createRoomCalendarRepository({
+      calendarId: 'room-calendar',
+      roomId,
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    });
+    repository.listRoomReminderAlarmOptions.mockResolvedValue([
+      {
+        eventUid: roomEvent.uid,
+        recurrenceId: null,
+        alarmUid: 'one',
+        timingType: 'timed',
+        supported: true,
+        requiresAllDaySchedule: false,
+        relatedTo: 'start',
+        trigger: {
+          weeks: 0,
+          days: 0,
+          hours: 0,
+          minutes: 15,
+          seconds: 0,
+          isNegative: true,
+        },
+      },
+    ]);
+    const signals = new Subject<{ room_id: string; state_key: string }>();
+    const api = {
+      receiveStateEvents: vi.fn().mockResolvedValue([]),
+      observeStateEvents: vi.fn((type: string) =>
+        type === 'm.room.name' ? signals : of(),
+      ),
+    } as unknown as WidgetApi;
+    Object.assign(repository, {
+      roomNameRefreshRoomId: roomId,
+      refreshRoomCalendarName: vi.fn().mockResolvedValue({
+        id: roomEvent.calendarId,
+        name: 'Renamed',
+        operatorManaged: true,
+      }),
+    });
+    const widgetApiPromise = Promise.resolve(api);
+    function Wrapper({ children }: PropsWithChildren<{}>) {
+      return (
+        <WidgetApiMockProvider value={api}>
+          <CalendarRepositoryProvider
+            repository={repository}
+            widgetApiPromise={widgetApiPromise}
+          >
+            {children}
+          </CalendarRepositoryProvider>
+        </WidgetApiMockProvider>
+      );
+    }
+    render(<CalendarEventDetailsDialog event={roomEvent} onClose={vi.fn()} />, {
+      wrapper: Wrapper,
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Matrix room notifications' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('combobox', {
+        name: 'Who to notify in this room',
+      }),
+    );
+    await userEvent.click(screen.getByRole('option', { name: 'Whole room' }));
+    expect(
+      screen.getByText('Save each changed room notification below.'),
+    ).toBeVisible();
+    await act(async () => {
+      signals.next({ room_id: roomId, state_key: '' });
+    });
+    await screen.findByText('Renamed');
+    expect(
+      screen.getByText('Save each changed room notification below.'),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('combobox', { name: 'Who to notify in this room' }),
+    ).toHaveTextContent('Whole room');
+  });
   it('clears draft protection when the selected event changes', async () => {
     const { repository, roomEvent } = createRoomCalendarRepository({
       calendarId: 'room-calendar',

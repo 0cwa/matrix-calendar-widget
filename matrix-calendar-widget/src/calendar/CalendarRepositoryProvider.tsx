@@ -14,20 +14,29 @@
  * limitations under the License.
  */
 
-import { CalendarRepository } from '@matrix-calendar-widget/calendar';
+import { Calendar, CalendarRepository } from '@matrix-calendar-widget/calendar';
+import type { WidgetApi } from '@matrix-widget-toolkit/api';
 import {
   PropsWithChildren,
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from 'react';
+import { STATE_EVENT_ROOM_NAME } from '../lib/matrix/model';
+import { isRoomCalendarAccessChange } from './GatewayCalendarTransport';
 
 type CalendarRepositoryContextValue = {
   repository: CalendarRepository;
   revision: number;
   invalidate: () => void;
+  roomNameUpdate?: {
+    repository: CalendarRepository;
+    calendar: Calendar;
+    widgetApiPromise: Promise<WidgetApi>;
+  };
 };
 
 const CalendarRepositoryContext = createContext<
@@ -37,14 +46,92 @@ const CalendarRepositoryContext = createContext<
 export function CalendarRepositoryProvider({
   children,
   repository,
-}: PropsWithChildren<{ repository: CalendarRepository }>) {
+  widgetApiPromise,
+}: PropsWithChildren<{
+  repository: CalendarRepository;
+  widgetApiPromise?: Promise<WidgetApi>;
+}>) {
   const [revision, setRevision] = useState(0);
+  const [roomNameUpdate, setRoomNameUpdate] =
+    useState<CalendarRepositoryContextValue['roomNameUpdate']>();
+  useEffect(() => {
+    const target = repository as CalendarRepository & {
+      roomNameRefreshRoomId?: string;
+      refreshRoomCalendarName?: () => Promise<Calendar>;
+    };
+    if (
+      !widgetApiPromise ||
+      !target.roomNameRefreshRoomId ||
+      !target.refreshRoomCalendarName
+    )
+      return;
+    let active = true;
+    let pending = false;
+    let dirty = false;
+    let sequence = 0;
+    let unsubscribe: () => void = () => undefined;
+    const refresh = async () => {
+      sequence += 1;
+      if (pending) {
+        dirty = true;
+        return;
+      }
+      pending = true;
+      do {
+        dirty = false;
+        const request = sequence;
+        try {
+          const calendar = await target.refreshRoomCalendarName!();
+          if (active && request === sequence)
+            setRoomNameUpdate({ repository, calendar, widgetApiPromise });
+        } catch (error) {
+          if (
+            active &&
+            request === sequence &&
+            isRoomCalendarAccessChange(error)
+          ) {
+            setRevision((current) => current + 1);
+          }
+        }
+      } while (active && dirty);
+      pending = false;
+    };
+    void widgetApiPromise
+      .then((api) => {
+        if (!active) return undefined;
+        const roomId = target.roomNameRefreshRoomId!;
+        const subscription = api
+          .observeStateEvents(STATE_EVENT_ROOM_NAME, { roomIds: [roomId] })
+          .subscribe(
+            (event) => {
+              if (event.room_id === roomId && event.state_key === '')
+                void refresh();
+            },
+            () => undefined,
+          );
+        unsubscribe = () => subscription.unsubscribe();
+        return undefined;
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [repository, widgetApiPromise]);
   const invalidate = useCallback(() => {
     setRevision((current) => current + 1);
   }, []);
   const value = useMemo(
-    () => ({ repository, revision, invalidate }),
-    [invalidate, repository, revision],
+    () => ({
+      repository,
+      revision,
+      invalidate,
+      roomNameUpdate:
+        roomNameUpdate?.widgetApiPromise === widgetApiPromise
+          ? roomNameUpdate
+          : undefined,
+    }),
+    [invalidate, repository, revision, roomNameUpdate, widgetApiPromise],
   );
 
   return (
@@ -76,4 +163,8 @@ export function useCalendarRepositoryRevision(): number {
 
 export function useInvalidateCalendarRepository(): () => void {
   return useCalendarRepositoryContext().invalidate;
+}
+
+export function useRoomNameUpdate() {
+  return useCalendarRepositoryContext().roomNameUpdate;
 }
