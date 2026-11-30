@@ -36,6 +36,7 @@ import {
   CalendarFilters,
   isCalendarPrivateClientRepository,
   isCalendarPublicFeedRepository,
+  isCalendarRoomReminderRepository,
   useCalendarRepository,
   useCalendars,
 } from '../../calendar';
@@ -63,6 +64,10 @@ type CalendarToolbarProps = {
   onViewChange: (view: CalendarSurfaceView) => void;
   createButtonRef?: Ref<HTMLButtonElement>;
   searchInputRef?: Ref<HTMLInputElement>;
+  onCreateEventSaved?: (
+    event: import('@matrix-calendar-widget/calendar').CalendarEvent,
+    roomId: string,
+  ) => void;
 };
 
 type StalePrivateClientRecovery = {
@@ -78,6 +83,7 @@ export function CalendarToolbar({
   onViewChange,
   createButtonRef,
   searchInputRef,
+  onCreateEventSaved,
 }: CalendarToolbarProps) {
   const { t } = useTranslation();
   const compactActions = useMediaQuery('(max-width:479.95px)');
@@ -360,7 +366,24 @@ export function CalendarToolbar({
       <CalendarEventEditorDialog
         calendars={calendars.data}
         preferredCalendarId={calendars.roomCapabilities?.calendarId}
+        roomCalendarId={
+          isCalendarRoomReminderRepository(calendarRepository) &&
+          calendars.roomCapabilities?.canManageReminders === true &&
+          calendars.roomCapabilities?.canWriteEvents === true
+            ? calendars.roomCapabilities.calendarId
+            : undefined
+        }
         onClose={() => setCreateOpen(false)}
+        onSaveAndConfigureRoomReminders={
+          isCalendarRoomReminderRepository(calendarRepository) &&
+          calendars.roomCapabilities?.canManageReminders === true &&
+          calendars.roomCapabilities?.canWriteEvents === true
+            ? (event) => {
+                const roomId = calendars.roomCapabilities?.roomId;
+                if (roomId) onCreateEventSaved?.(event, roomId);
+              }
+            : undefined
+        }
         onSaved={() => undefined}
         open={createOpen}
       />

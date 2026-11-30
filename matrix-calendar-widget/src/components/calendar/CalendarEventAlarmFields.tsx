@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { LoadingButton } from '@mui/lab';
 import {
   Alert,
   FormControl,
@@ -62,20 +61,9 @@ export function CalendarEventAlarmFields({
     event,
     viewerTimezone,
     validationErrorCode,
-    saving,
-    savingRoomReminderSetup,
-    missingOccurrence,
-    readOnly,
-    chooseScope,
-    editingOccurrence,
-    occurrenceHasChanges,
-    followingTimingUnchanged,
     handleAlarmToggle,
     handleAlarmDurationChange,
     handleAlarmModeChange,
-    validationError,
-    onSaveAndConfigureRoomReminders,
-    submit,
   } = model;
   const { i18n } = useTranslation();
   const durationLabels = {
@@ -368,54 +356,6 @@ export function CalendarEventAlarmFields({
           </Stack>
         )}
       </FormControl>
-
-      {onSaveAndConfigureRoomReminders && (
-        <Alert severity="info">
-          <Stack spacing={1}>
-            <Typography component="h3" variant="subtitle2">
-              {t(
-                'calendarEvents.editor.matrixReminderHeading',
-                'Matrix room notifications',
-              )}
-            </Typography>
-            <Typography variant="body2">
-              {t(
-                'calendarEvents.editor.matrixReminderSaveFirst',
-                'Set these up after saving. Each one needs a saved calendar app alert on this event. For a timed event, a supported alert sets when the room is notified. For an all-day event, you choose a separate day, time and time zone. Then choose who to notify.',
-              )}
-            </Typography>
-            <LoadingButton
-              disabled={
-                saving ||
-                Boolean(validationError) ||
-                readOnly ||
-                chooseScope ||
-                missingOccurrence ||
-                followingTimingUnchanged ||
-                (editingOccurrence && !occurrenceHasChanges)
-              }
-              loading={savingRoomReminderSetup}
-              onClick={(clickEvent) => {
-                const form = clickEvent.currentTarget.form;
-
-                if (form?.reportValidity()) {
-                  void submit({
-                    kind: 'save-and-configure-room-reminders',
-                  });
-                }
-              }}
-              size="small"
-              type="button"
-              variant="outlined"
-            >
-              {t(
-                'calendarEvents.editor.saveAndConfigureMatrixReminders',
-                'Save and set up room notifications',
-              )}
-            </LoadingButton>
-          </Stack>
-        </Alert>
-      )}
     </>
   );
 }

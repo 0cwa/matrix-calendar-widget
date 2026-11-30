@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
+import type { CalendarEvent } from '@matrix-calendar-widget/calendar';
 import { useWidgetApi } from '@matrix-widget-toolkit/react';
 import { Box, Stack, Typography } from '@mui/material';
 import { unstable_useId as useId, visuallyHidden } from '@mui/utils';
-import { useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CalendarEventsSurface } from './CalendarEventsSurface';
 import { CalendarToolbar } from './CalendarToolbar';
@@ -33,6 +34,13 @@ export function CalendarHome() {
   const filtersId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const createButtonRef = useRef<HTMLButtonElement>(null);
+  const [notificationHandoff, setNotificationHandoff] = useState<
+    { event: CalendarEvent; roomId: string } | undefined
+  >();
+  const completeNotificationHandoff = useCallback(
+    () => setNotificationHandoff(undefined),
+    [],
+  );
 
   return (
     <Stack height="100%">
@@ -47,6 +55,9 @@ export function CalendarHome() {
             onRangeChange={setRange}
             onSearchChange={setSearch}
             onViewChange={setView}
+            onCreateEventSaved={(event, roomId) =>
+              setNotificationHandoff({ event, roomId })
+            }
             searchInputRef={searchInputRef}
             view={view}
           />
@@ -55,6 +66,9 @@ export function CalendarHome() {
 
       <Box flexGrow={1} mb={view === 'list' ? 0 : 1} overflow="hidden">
         <CalendarEventsSurface
+          notificationHandoffEvent={notificationHandoff?.event}
+          notificationHandoffRoomId={notificationHandoff?.roomId}
+          onNotificationHandoffComplete={completeNotificationHandoff}
           filters={filters}
           onClearSearch={() => {
             setSearch('');
