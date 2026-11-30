@@ -379,6 +379,7 @@ function CalendarFixture({
 }) {
   const query = new URLSearchParams(window.location.search);
   const roomMode = query.get('mode');
+  const readiness = query.get('readiness');
   const allDayReminder = query.get('all-day') === '1';
   const multiUnitAlert = query.get('multi-alert') === '1';
   const initialView: CalendarSurfaceView =
@@ -436,11 +437,22 @@ function CalendarFixture({
         },
       };
     }
-    return new SyntheticRoomCalendarRepository(manager, {
-      calendars: [roomCalendar],
-      events: [fixtureEvent],
-    });
-  }, [allDayReminder, galleryMode, monthLayoutMode, multiUnitAlert, roomMode]);
+    return new SyntheticRoomCalendarRepository(
+      manager,
+      {
+        calendars: [roomCalendar],
+        events: [fixtureEvent],
+      },
+      readiness,
+    );
+  }, [
+    allDayReminder,
+    galleryMode,
+    monthLayoutMode,
+    multiUnitAlert,
+    readiness,
+    roomMode,
+  ]);
   const activeRepository =
     roomRepository ?? (largeCalendarMode ? largeCalendarRepository : undefined);
   const [filters, setFilters] = useState({
@@ -569,6 +581,7 @@ class SyntheticRoomCalendarRepository
   constructor(
     private readonly manager: boolean,
     data?: { calendars: Calendar[]; events: CalendarEvent[] },
+    private readonly readiness: string | null = null,
   ) {
     super(data ?? { calendars: [roomCalendar], events: [roomEvent] });
     this.capabilities = {
@@ -586,7 +599,29 @@ class SyntheticRoomCalendarRepository
     return this.capabilities;
   }
 
+  private retried = false;
+
   async listCalendarsWithAvailability() {
+    const state = this.readiness;
+    if (
+      state &&
+      state !== 'personal-unavailable' &&
+      !(state === 'unavailable' && this.retried)
+    ) {
+      if (state === 'unavailable') this.retried = true;
+      const roomAvailability =
+        state === 'unconfigured'
+          ? 'unconfigured'
+          : state === 'unavailable'
+            ? 'unavailable'
+            : 'unknown';
+      return {
+        calendars: [],
+        partialAvailability: false,
+        canManageCalendarCollections: false,
+        roomAvailability,
+      } as const;
+    }
     const calendars = await super.listCalendars();
     return {
       calendars: calendars.map((calendar) => ({
@@ -594,8 +629,9 @@ class SyntheticRoomCalendarRepository
         readOnly: !this.capabilities.canWriteEvents,
         operatorManaged: true,
       })),
-      partialAvailability: false,
+      partialAvailability: state === 'personal-unavailable',
       canManageCalendarCollections: false,
+      roomAvailability: 'ready' as const,
       roomCapabilities: this.capabilities,
     };
   }
