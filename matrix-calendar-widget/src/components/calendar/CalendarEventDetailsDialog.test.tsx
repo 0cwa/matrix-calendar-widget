@@ -1499,7 +1499,7 @@ describe('<CalendarEventDetailsDialog />', () => {
         },
       },
       expected:
-        'Edit changes the entire series because it contains reminder data.',
+        'Edit changes the entire series because it contains calendar app alert data. Matrix room notifications are managed separately.',
     },
   ])('words the edit scopes for $name', async ({ source, expected }) => {
     const series: CalendarEvent = {
