@@ -267,6 +267,18 @@ export function useCalendarEvents(
 
   const { source, ...result } = state;
 
+  // An empty selection has no events and needs no repository response. Mask
+  // the previous query immediately when access removes the last calendar.
+  if (calendarIds.length === 0) {
+    return {
+      data: [],
+      diagnostics: [],
+      loading: false,
+      partialAvailability: false,
+      hasCurrentData: true,
+    };
+  }
+
   return {
     ...result,
     hasCurrentData:

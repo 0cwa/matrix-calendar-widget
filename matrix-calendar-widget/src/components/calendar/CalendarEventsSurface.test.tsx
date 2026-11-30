@@ -27,6 +27,7 @@ import {
   CalendarRepositoryProvider,
   useInvalidateCalendarRepository,
 } from '../../calendar';
+import { GatewayCalendarRepository } from '../../calendar/GatewayCalendarRepository';
 import { CalendarEventsSurface } from './CalendarEventsSurface';
 
 const calendars: Calendar[] = [
@@ -80,6 +81,94 @@ function createWrapper(repository: InMemoryCalendarRepository) {
 }
 
 describe('<CalendarEventsSurface />', () => {
+  it('clears room content on a forbidden refresh before the personal lookup finishes', async () => {
+    const roomId = '!team:example.test';
+    const calendarId = 'https://radicale.example.test/team/calendar/';
+    let denied = false;
+    let finishPersonal!: (response: Response) => void;
+    const pendingPersonal = new Promise<Response>((resolve) => {
+      finishPersonal = resolve;
+    });
+    const json = (value: unknown) =>
+      new Response(JSON.stringify(value), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/context')) {
+        return json({
+          roomId,
+          roomCalendar: {
+            calendarId,
+            canReadEvents: true,
+            canWriteEvents: true,
+            canManageReminders: false,
+          },
+        });
+      }
+      if (url.pathname.endsWith('/calendars')) {
+        if (url.searchParams.get('target') === 'personal') {
+          return denied ? pendingPersonal : json([]);
+        }
+        return denied
+          ? new Response(null, { status: 403 })
+          : json([{ id: calendarId, name: 'Team calendar', readOnly: false }]);
+      }
+      if (url.pathname.endsWith('/events')) {
+        return json({
+          events: [{ event: { ...events[0], calendarId }, etag: '"event"' }],
+          diagnostics: [],
+        });
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+    const repository = new GatewayCalendarRepository({
+      baseUrl: 'https://widget-api.example.test',
+      roomId,
+      getAuthorizationHeader: async () => 'MX-Identity delegated',
+      fetchImpl: fetchMock,
+    });
+    let refresh = () => {};
+    function Refresh() {
+      refresh = useInvalidateCalendarRepository();
+      return null;
+    }
+    render(
+      <CalendarRepositoryProvider repository={repository}>
+        <Refresh />
+        <CalendarEventsSurface
+          filters={{
+            startDate: '2026-09-25T00:00:00Z',
+            endDate: '2026-09-25T23:59:59Z',
+          }}
+          onShowMore={() => undefined}
+          view="list"
+        />
+      </CalendarRepositoryProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Team planning/ }),
+    );
+    expect(screen.getByRole('dialog', { name: 'Team planning' })).toBeVisible();
+    denied = true;
+    act(() => refresh());
+    expect(
+      await screen.findByText(
+        'We couldn’t verify your access to this room’s calendar.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText('Team calendar')).not.toBeInTheDocument();
+    expect(screen.queryByText('Team planning')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    );
+    const callsAfterDenial = fetchMock.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterDenial);
+    await act(async () => finishPersonal(json([])));
+  });
+
   it.each(['access-denied', 'unknown'] as const)(
     'clears previously visible room data and closes its dialog on %s',
     async (availability) => {
