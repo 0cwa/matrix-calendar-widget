@@ -43,6 +43,7 @@ import {
   isCalendarPublicFeedRepository,
   useCalendarRepository,
 } from '../../calendar';
+import { calendarDisplayName } from './CalendarColorDot';
 
 type CalendarPublicFeedDialogProps = {
   calendars: Calendar[];
@@ -224,7 +225,7 @@ export function CalendarPublicFeedDialog({
             >
               {calendars.map((calendar) => (
                 <MenuItem key={calendar.id} value={calendar.id}>
-                  {calendar.name}
+                  {calendarDisplayName(calendar, calendars)}
                 </MenuItem>
               ))}
             </Select>

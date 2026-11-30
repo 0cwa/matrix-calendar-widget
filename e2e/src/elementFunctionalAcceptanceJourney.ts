@@ -244,11 +244,14 @@ export async function runElementFunctionalAcceptanceJourney(
     record(journey.activePhase, 'passed');
 
     journey.activePhase = 'event-create-calendar-selected';
-    await createDialog
-      .getByRole('combobox', { name: 'Calendar' })
-      .selectOption({
-        value: `matrix-calendar-target://room/${encodeURIComponent(journey.fixture.calendarId)}`,
-      });
+    const calendarSelect = createDialog.getByRole('combobox', {
+      name: 'Calendar',
+    });
+    const fixtureCalendarId = `matrix-calendar-target://room/${encodeURIComponent(journey.fixture.calendarId)}`;
+    await calendarSelect.selectOption({ value: fixtureCalendarId });
+    await expect(calendarSelect.locator('option:checked')).toHaveText(
+      journey.fixture.roomName,
+    );
     record(journey.activePhase, 'passed');
 
     journey.activePhase = 'event-create-title-entered';

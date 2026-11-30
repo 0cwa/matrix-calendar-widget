@@ -74,7 +74,10 @@ function AppContainer({
               type: 'io.github.0cwa.matrix-calendar-widget:calendar',
             }}
           >
-            <CalendarRepositoryProvider repository={repository}>
+            <CalendarRepositoryProvider
+              repository={repository}
+              widgetApiPromise={widgetApiPromise}
+            >
               <App />
             </CalendarRepositoryProvider>
           </MuiWidgetApiProvider>

@@ -16,6 +16,7 @@
 
 import { Calendar, CalendarId } from '@matrix-calendar-widget/calendar';
 import { Box } from '@mui/material';
+import i18next from 'i18next';
 
 /** How an event surface identifies the calendar that an event belongs to. */
 export type EventCalendarIdentity = {
@@ -24,6 +25,30 @@ export type EventCalendarIdentity = {
   /** The configured calendar color, when it is a usable hex value. */
   color?: string;
 };
+
+/** Display a scope only when a room and personal calendar share a name. */
+export function calendarDisplayName(
+  calendar: Calendar,
+  calendars: Calendar[],
+): string {
+  const ambiguous = calendars.some(
+    (other) =>
+      other.name === calendar.name &&
+      (other.operatorManaged === true) !== (calendar.operatorManaged === true),
+  );
+  if (!ambiguous) return calendar.name;
+  const scope = calendar.operatorManaged
+    ? i18next.t('calendarEvents.roomScope', 'Room')
+    : i18next.t('calendarEvents.personalScope', 'Personal');
+  return i18next.t(
+    'calendarEvents.scopedCalendarName',
+    '{{name}} ({{scope}})',
+    {
+      name: calendar.name,
+      scope,
+    },
+  );
+}
 
 /**
  * Events only need to name their calendar when there is a color to explain or
@@ -36,8 +61,11 @@ export function eventCalendarIdentities(
 
   for (const calendar of calendars) {
     const color = opaqueHexColor(calendar.color);
-    if (color || calendars.length > 1) {
-      identities.set(calendar.id, { name: calendar.name, color });
+    if (color || calendars.length > 1 || calendar.operatorManaged) {
+      identities.set(calendar.id, {
+        name: calendarDisplayName(calendar, calendars),
+        color,
+      });
     }
   }
 
