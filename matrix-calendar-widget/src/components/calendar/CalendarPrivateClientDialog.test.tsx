@@ -122,6 +122,81 @@ describe('<CalendarPrivateClientDialog />', () => {
     ).toBeEnabled();
   });
 
+  it.each(['revealed', 'pending'])(
+    'preserves %s credentials when the calendar is renamed',
+    async (stage) => {
+      const appId = `mcwpc~${'k'.repeat(48)}`;
+      const request = deferred<{
+        client: ReturnType<typeof activeClient>;
+        secret: string;
+        calendarUrl: string;
+      }>();
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({ calendars }),
+        {
+          listPrivateCalendarClients: vi.fn().mockResolvedValue([]),
+          createPrivateCalendarClient: vi.fn().mockReturnValue(request.promise),
+          revokePrivateCalendarClient: vi.fn(),
+        },
+      );
+      const view = render(contextualDialog(repository, [calendars[0]], true));
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Create app access' }),
+      );
+      const finish = async () => {
+        await act(async () => {
+          request.resolve({
+            client: activeClient(appId, 'personal-one'),
+            secret: 'rename-test-password',
+            calendarUrl: 'https://example.test/calendar/',
+          });
+          await request.promise;
+        });
+      };
+      if (stage === 'revealed') await finish();
+      view.rerender(
+        contextualDialog(
+          repository,
+          [{ ...calendars[0], name: 'Renamed calendar' }],
+          true,
+        ),
+      );
+      if (stage === 'pending') await finish();
+      expect(
+        await screen.findByDisplayValue('rename-test-password'),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Renamed calendar')).toBeInTheDocument();
+      expect(repository.revokePrivateCalendarClient).not.toHaveBeenCalled();
+    },
+  );
+
+  it('clears revealed credentials when the calendar becomes read-only', async () => {
+    const appId = `mcwpc~${'l'.repeat(48)}`;
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars }),
+      {
+        listPrivateCalendarClients: vi.fn().mockResolvedValue([]),
+        createPrivateCalendarClient: vi.fn().mockResolvedValue({
+          client: activeClient(appId, 'personal-one'),
+          secret: 'eligibility-test-password',
+          calendarUrl: 'https://example.test/calendar/',
+        }),
+        revokePrivateCalendarClient: vi.fn(),
+      },
+    );
+    const view = render(contextualDialog(repository, [calendars[0]], true));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Create app access' }),
+    );
+    await screen.findByDisplayValue('eligibility-test-password');
+    view.rerender(
+      contextualDialog(repository, [{ ...calendars[0], readOnly: true }], true),
+    );
+    expect(
+      screen.queryByDisplayValue('eligibility-test-password'),
+    ).not.toBeInTheDocument();
+  });
+
   it('shows one-time credentials only after creation and clears them on calendar switch and close', async () => {
     const firstSecret = 'first-one-time-secret-value';
     const secondSecret = 'second-one-time-secret-value';
@@ -196,6 +271,9 @@ describe('<CalendarPrivateClientDialog />', () => {
     fireEvent.click(
       await screen.findByRole('option', { name: 'Second calendar' }),
     );
+    expect(screen.getByDisplayValue(firstSecret)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide setup details' }));
     await waitFor(() => {
       expect(listClients).toHaveBeenCalledWith('personal-two');
     });
@@ -206,6 +284,8 @@ describe('<CalendarPrivateClientDialog />', () => {
     );
     expect(await screen.findByDisplayValue(secondSecret)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true }));
+    expect(screen.getByDisplayValue(secondSecret)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide setup details' }));
     await waitFor(() =>
       expect(screen.queryByDisplayValue(secondSecret)).not.toBeInTheDocument(),
     );
@@ -216,6 +296,50 @@ describe('<CalendarPrivateClientDialog />', () => {
     await waitFor(() => expect(listClients).toHaveBeenCalledTimes(3));
     expect(screen.queryByDisplayValue(secondSecret)).not.toBeInTheDocument();
   });
+
+  it.each(['close', 'hide'])(
+    'selects calendar ID %s after confirming credential dismissal',
+    async (id) => {
+      const dialogCalendars: Calendar[] = [
+        calendars[0],
+        { id, name: 'Target calendar', readOnly: false },
+      ];
+      const listClients = vi.fn().mockResolvedValue([]);
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({ calendars: dialogCalendars }),
+        {
+          listPrivateCalendarClients: listClients,
+          createPrivateCalendarClient: vi.fn().mockResolvedValue({
+            client: activeClient('test-app', 'personal-one'),
+            secret: 'one-time-password',
+            calendarUrl: 'https://example.test/calendar/',
+          }),
+          revokePrivateCalendarClient: vi.fn(),
+        },
+      );
+      render(<ControlledDialog calendars={dialogCalendars} />, {
+        wrapper: createWrapper(repository),
+      });
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Create app access' }),
+      );
+      await screen.findByDisplayValue('one-time-password');
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Calendar' }));
+      fireEvent.click(
+        await screen.findByRole('option', { name: 'Target calendar' }),
+      );
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Hide setup details' }),
+      );
+      await waitFor(() => expect(listClients).toHaveBeenCalledWith(id));
+      expect(
+        screen.queryByDisplayValue('one-time-password'),
+      ).not.toBeInTheDocument();
+      expect(
+        await screen.findByRole('combobox', { name: 'Calendar' }),
+      ).toHaveTextContent('Target calendar');
+    },
+  );
 
   it('keeps credential values selectable and offers an actionable clipboard error', async () => {
     const appId = `mcwpc~${'g'.repeat(48)}`;
@@ -246,6 +370,220 @@ describe('<CalendarPrivateClientDialog />', () => {
       await screen.findByText('Copy failed. Select and copy the value above.'),
     ).toBeInTheDocument();
     expect(screen.getByDisplayValue(secret)).toHaveAttribute('readonly');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide setup details' }));
+    expect(
+      screen.getByText(
+        'The app password is shown once. Save it before leaving.',
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByDisplayValue(secret)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByText(
+          'The app password is shown once. Save it before leaving.',
+        ),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Hide setup details' }),
+    );
+    await screen.findByText(
+      'The app password is shown once. Save it before leaving.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Hide setup details' }));
+    expect(screen.queryByDisplayValue(secret)).not.toBeInTheDocument();
+  });
+
+  it('retains success for each copied field', async () => {
+    const appId = `mcwpc~${'i'.repeat(48)}`;
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars }),
+      {
+        listPrivateCalendarClients: vi.fn().mockResolvedValue([]),
+        createPrivateCalendarClient: vi.fn().mockResolvedValue({
+          client: activeClient(appId, 'personal-one'),
+          secret: 'copy-test-password',
+          calendarUrl: 'https://example.test/calendar/',
+        }),
+        revokePrivateCalendarClient: vi.fn(),
+      },
+    );
+    const write = vi.mocked(navigator.clipboard.writeText);
+    write.mockReset().mockResolvedValue(undefined);
+    render(<ControlledDialog />, { wrapper: createWrapper(repository) });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Create app access' }),
+    );
+    await screen.findByDisplayValue('copy-test-password');
+    for (const [index, [label, value]] of [
+      ['Copy URL', 'https://example.test/calendar/'],
+      ['Copy username', appId],
+      ['Copy password', 'copy-test-password'],
+    ].entries()) {
+      fireEvent.click(screen.getByRole('button', { name: label }));
+      await waitFor(() => expect(write).toHaveBeenLastCalledWith(value));
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', { name: label }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(screen.getAllByRole('button', { name: 'Copied' })).toHaveLength(
+        index + 1,
+      );
+      expect(
+        screen
+          .getAllByText('Copied')
+          .some((element) => element.getAttribute('aria-live') === 'polite'),
+      ).toBe(true);
+    }
+  });
+
+  it('retains independent successes when copy requests complete out of order and recovers from failure', async () => {
+    const appId = `mcwpc~${'k'.repeat(48)}`;
+    const first = deferred<void>();
+    const second = deferred<void>();
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars }),
+      {
+        listPrivateCalendarClients: vi.fn().mockResolvedValue([]),
+        createPrivateCalendarClient: vi.fn().mockResolvedValue({
+          client: activeClient(appId, 'personal-one'),
+          secret: 'race-password',
+          calendarUrl: 'https://example.test/calendar/',
+        }),
+        revokePrivateCalendarClient: vi.fn(),
+      },
+    );
+    const write = vi.mocked(navigator.clipboard.writeText);
+    write
+      .mockReset()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    render(<ControlledDialog />, { wrapper: createWrapper(repository) });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Create app access' }),
+    );
+    await screen.findByDisplayValue('race-password');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy URL' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy password' }));
+    await act(async () => {
+      second.resolve();
+      await second.promise;
+    });
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+    });
+    expect(screen.getAllByRole('button', { name: 'Copied' })).toHaveLength(2);
+    write
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce(undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy username' }));
+    await screen.findByText('Copy failed. Select and copy the value above.');
+    expect(screen.getAllByRole('button', { name: 'Copied' })).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy username' }));
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Copied' })).toHaveLength(3),
+    );
+    expect(
+      screen.queryByText('Copy failed. Select and copy the value above.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['dismissal', 'success'],
+    ['dismissal', 'failure'],
+    ['target switch', 'success'],
+    ['target switch', 'failure'],
+  ])(
+    'ignores a late clipboard %s context change and %s',
+    async (change, result) => {
+      const appId = `mcwpc~${'j'.repeat(48)}`;
+      const request = deferred<void>();
+      const repository = Object.assign(
+        new InMemoryCalendarRepository({ calendars }),
+        {
+          listPrivateCalendarClients: vi.fn().mockResolvedValue([]),
+          createPrivateCalendarClient: vi
+            .fn()
+            .mockImplementation(async (calendarId: string) => ({
+              client: activeClient(appId, calendarId),
+              secret: 'pending-copy-password',
+              calendarUrl: 'https://example.test/calendar/',
+            })),
+          revokePrivateCalendarClient: vi.fn(),
+        },
+      );
+      vi.mocked(navigator.clipboard.writeText)
+        .mockReset()
+        .mockReturnValue(request.promise);
+      const view = render(contextualDialog(repository, calendars, true));
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Create app access' }),
+      );
+      await screen.findByDisplayValue('pending-copy-password');
+      fireEvent.click(screen.getByRole('button', { name: 'Copy password' }));
+      if (change === 'dismissal') {
+        view.rerender(contextualDialog(repository, calendars, false));
+        view.rerender(contextualDialog(repository, calendars, true));
+      } else {
+        view.rerender(contextualDialog(repository, [calendars[1]], true));
+      }
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Create app access' }),
+      );
+      await screen.findByDisplayValue('pending-copy-password');
+      await act(async () => {
+        if (result === 'failure')
+          request.reject(new Error('clipboard unavailable'));
+        else request.resolve();
+        await request.promise.catch(() => undefined);
+      });
+      expect(
+        screen.queryByText('Copy failed. Select and copy the value above.'),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Copied' }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it('asks before Escape and backdrop dismissals and keeps the password on cancel', async () => {
+    const appId = `mcwpc~${'h'.repeat(48)}`;
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({ calendars }),
+      {
+        listPrivateCalendarClients: vi.fn().mockResolvedValue([]),
+        createPrivateCalendarClient: vi.fn().mockResolvedValue({
+          client: activeClient(appId, 'personal-one'),
+          secret: 'escape-secret',
+          calendarUrl: 'https://example.test/calendar/',
+        }),
+        revokePrivateCalendarClient: vi.fn(),
+      },
+    );
+    render(<ControlledDialog />, { wrapper: createWrapper(repository) });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Create app access' }),
+    );
+    await screen.findByDisplayValue('escape-secret');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Private calendar app access',
+    });
+    // MUI's backdrop is the dialog container, which has no accessible role.
+    // eslint-disable-next-line testing-library/no-node-access
+    fireEvent.mouseDown(dialog.parentElement!);
+    // eslint-disable-next-line testing-library/no-node-access
+    fireEvent.click(dialog.parentElement!);
+    expect(
+      screen.getByRole('button', { name: 'Hide setup details' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByDisplayValue('escape-secret')).toBeInTheDocument();
   });
 
   it('lists own access by creation time and confirms revoke without exposing native errors', async () => {
