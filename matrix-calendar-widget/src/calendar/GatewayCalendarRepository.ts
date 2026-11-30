@@ -57,6 +57,7 @@ import type {
 } from './CalendarTargetAvailabilityRepository';
 import {
   GatewayCalendarTransport,
+  isRoomCalendarAccessDenied,
   RoomCalendarBindingMissingError,
 } from './GatewayCalendarTransport';
 import { isRecord, isSafeMatrixRoomId } from './gatewayParserUtils';
@@ -138,6 +139,30 @@ export class GatewayCalendarRepository
     this.transport = new GatewayCalendarTransport(options);
   }
 
+  get roomNameRefreshRoomId(): string {
+    return this.options.roomId;
+  }
+
+  async refreshRoomCalendarName(): Promise<Calendar> {
+    const calendars = await this.transport.requestJson<Calendar[]>(
+      this.transport.url('/v1/calendar/calendars', {
+        roomId: this.options.roomId,
+        target: 'room',
+      }),
+    );
+    if (calendars.length !== 1 || !calendars[0]?.id) {
+      throw new CalendarRepositoryError(
+        'request-failed',
+        'Room calendar unavailable',
+      );
+    }
+    return {
+      ...calendars[0],
+      id: this.publicCalendarId('room', calendars[0].id),
+      operatorManaged: true,
+    };
+  }
+
   async listCalendars(): Promise<Calendar[]> {
     return (await this.listCalendarsWithAvailability()).calendars;
   }
@@ -172,10 +197,7 @@ export class GatewayCalendarRepository
         error.message === 'Calendar gateway request failed with status 404'
       ) {
         roomAvailability = 'unknown';
-      } else if (
-        error instanceof CalendarRepositoryError &&
-        error.message === 'Calendar gateway request failed with status 403'
-      ) {
+      } else if (isRoomCalendarAccessDenied(error)) {
         roomAvailability = 'access-denied';
       }
     } else if (capabilitiesResult.value) {
@@ -210,10 +232,7 @@ export class GatewayCalendarRepository
         } catch (error) {
           if (error instanceof RoomCalendarBindingMissingError) {
             roomAvailability = 'unconfigured';
-          } else if (
-            error instanceof CalendarRepositoryError &&
-            error.message === 'Calendar gateway request failed with status 403'
-          ) {
+          } else if (isRoomCalendarAccessDenied(error)) {
             roomAvailability = 'access-denied';
           } else {
             roomAvailability = 'unavailable';
