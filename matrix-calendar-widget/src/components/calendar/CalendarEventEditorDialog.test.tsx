@@ -1718,7 +1718,7 @@ describe('<CalendarEventEditorDialog />', () => {
 
     expect(
       await screen.findByText(
-        'This series contains reminder data, so occurrence and following timing edits are unavailable. Edit the entire series instead.',
+        'This series contains calendar app alert data, so occurrence and following timing edits are unavailable. Edit the entire series instead. Matrix room notifications are managed separately.',
       ),
     ).toBeInTheDocument();
     expect(
