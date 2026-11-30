@@ -618,7 +618,8 @@ class SyntheticRoomCalendarRepository
     CalendarRoomReminderConfiguration
   >();
   private reminderSaveAttempts = 0;
-  private calendarListCalls = 0;
+  private pendingCalendarRefresh?: Promise<void>;
+  private releaseCalendarRefresh?: () => void;
 
   constructor(
     private readonly manager: boolean,
@@ -653,26 +654,29 @@ class SyntheticRoomCalendarRepository
   ) {
     window.__syntheticEventCreateCount =
       (window.__syntheticEventCreateCount ?? 0) + 1;
-    return super.createEvent(calendarId, input);
+    const created = await super.createEvent(calendarId, input);
+    if (
+      new URLSearchParams(window.location.search).get(
+        'delay-calendar-refresh',
+      ) === '1' &&
+      !this.pendingCalendarRefresh
+    ) {
+      this.pendingCalendarRefresh = new Promise<void>((resolve) => {
+        this.releaseCalendarRefresh = resolve;
+      });
+      window.__syntheticCalendarRefreshPending = true;
+      window.__finishSyntheticCalendarRefresh = () => {
+        window.__syntheticCalendarRefreshPending = false;
+        window.__finishSyntheticCalendarRefresh = undefined;
+        this.releaseCalendarRefresh?.();
+        this.releaseCalendarRefresh = undefined;
+      };
+    }
+    return created;
   }
 
   async listCalendarsWithAvailability(): Promise<CalendarListWithAvailability> {
-    this.calendarListCalls += 1;
-    if (
-      this.calendarListCalls > 1 &&
-      new URLSearchParams(window.location.search).get(
-        'delay-calendar-refresh',
-      ) === '1'
-    ) {
-      window.__syntheticCalendarRefreshPending = true;
-      await new Promise<void>((resolve) => {
-        window.__finishSyntheticCalendarRefresh = () => {
-          window.__syntheticCalendarRefreshPending = false;
-          window.__finishSyntheticCalendarRefresh = undefined;
-          resolve();
-        };
-      });
-    }
+    if (this.pendingCalendarRefresh) await this.pendingCalendarRefresh;
     const state = this.readiness;
     if (
       state &&
