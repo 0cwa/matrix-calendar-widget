@@ -32,14 +32,16 @@ import {
   LinearProgress,
 } from '@mui/material';
 import { DateTime } from 'luxon';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CalendarFilters,
   calendarEventKey,
   filterCalendarEvents,
+  isCalendarRoomReminderRepository,
   repositoryRangeForView,
   useCalendarEvents,
+  useCalendarRepository,
   useCalendars,
   useInvalidateCalendarRepository,
   visibleRangeForView,
@@ -61,6 +63,9 @@ export function CalendarEventsSurface({
   onCreateEvent,
   onShowMore,
   view,
+  notificationHandoffEvent,
+  notificationHandoffRoomId,
+  onNotificationHandoffComplete,
 }: {
   filters: CalendarFilters;
   /** Clears the search; the empty search result offers it when provided. */
@@ -69,9 +74,13 @@ export function CalendarEventsSurface({
   onCreateEvent?: () => void;
   onShowMore: (date: Date) => void;
   view: CalendarSurfaceView;
+  notificationHandoffEvent?: CalendarEvent;
+  notificationHandoffRoomId?: string;
+  onNotificationHandoffComplete?: () => void;
 }) {
   const { t } = useTranslation();
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const calendarRepository = useCalendarRepository();
   const invalidate = useInvalidateCalendarRepository();
   const calendars = useCalendars();
   const calendarIds = useMemo(
@@ -152,26 +161,72 @@ export function CalendarEventsSurface({
         event: CalendarEvent;
         sourceEvent: CalendarEvent;
         recurrenceId?: CalendarEventDateTime;
+        openRoomReminderSettings?: boolean;
+        expectedRoomId?: string;
       }
     | undefined
   >();
+  const selectedEventCalendar = selectedEvent
+    ? calendars.data.find(
+        (calendar) => calendar.id === selectedEvent.event.calendarId,
+      )
+    : undefined;
+  const selectedEventCalendarIsCurrent = Boolean(
+    selectedEvent && calendars.hasCurrentData && selectedEventCalendar,
+  );
+  const canShowRoomNotificationHandoff = Boolean(
+    selectedEvent?.openRoomReminderSettings &&
+    selectedEvent.expectedRoomId &&
+    selectedEventCalendar?.operatorManaged === true &&
+    isCalendarRoomReminderRepository(calendarRepository) &&
+    calendars.roomCapabilities?.roomId === selectedEvent.expectedRoomId &&
+    calendars.roomCapabilities.calendarId === selectedEvent.event.calendarId &&
+    calendars.roomCapabilities.canReadEvents === true &&
+    calendars.roomCapabilities.canManageReminders === true,
+  );
+  const showSelectedEventDetails = Boolean(
+    selectedEventCalendarIsCurrent &&
+    (!selectedEvent?.openRoomReminderSettings ||
+      canShowRoomNotificationHandoff),
+  );
   useEffect(() => {
     if (
-      !calendars.loading &&
       selectedEvent &&
-      !calendars.data.some(({ id }) => id === selectedEvent.event.calendarId)
+      calendars.hasCurrentData &&
+      !showSelectedEventDetails
     ) {
       setSelectedEvent(undefined);
     }
-  }, [calendars.loading, calendars.data, selectedEvent]);
-  const selectEvent = (event: CalendarEvent) => {
-    const occurrence = sourceEventByOccurrenceKey.get(calendarEventKey(event));
-    setSelectedEvent({
-      event,
-      sourceEvent: occurrence?.sourceEvent ?? event,
-      recurrenceId: occurrence?.recurrenceId,
-    });
-  };
+  }, [calendars.hasCurrentData, selectedEvent, showSelectedEventDetails]);
+  const selectEvent = useCallback(
+    (
+      event: CalendarEvent,
+      openRoomReminderSettings = false,
+      expectedRoomId?: string,
+    ) => {
+      const occurrence = sourceEventByOccurrenceKey.get(
+        calendarEventKey(event),
+      );
+      setSelectedEvent({
+        event,
+        sourceEvent: occurrence?.sourceEvent ?? event,
+        recurrenceId: occurrence?.recurrenceId,
+        openRoomReminderSettings,
+        expectedRoomId,
+      });
+    },
+    [sourceEventByOccurrenceKey],
+  );
+  useEffect(() => {
+    if (!notificationHandoffEvent) return;
+    selectEvent(notificationHandoffEvent, true, notificationHandoffRoomId);
+    onNotificationHandoffComplete?.();
+  }, [
+    notificationHandoffEvent,
+    notificationHandoffRoomId,
+    onNotificationHandoffComplete,
+    selectEvent,
+  ]);
   const hasMixedSupportedComponents = calendars.data.some(
     (calendar) =>
       calendar.supportedComponents?.includes('VEVENT') &&
@@ -502,46 +557,49 @@ export function CalendarEventsSurface({
           </>
         )}
 
-        {selectedEvent &&
-          calendars.hasCurrentData &&
-          calendars.data.some(
-            ({ id }) => id === selectedEvent.event.calendarId,
-          ) && (
-            <CalendarEventDetailsDialog
-              event={selectedEvent.event}
-              recurrenceId={selectedEvent?.recurrenceId}
-              sourceEvent={selectedEvent?.sourceEvent}
-              viewerTimezone={viewerTimezone}
-              onSourceEventChange={(sourceEvent) =>
-                setSelectedEvent((current) => {
-                  if (
-                    !current ||
-                    current.sourceEvent.id !== sourceEvent.id ||
-                    current.sourceEvent.calendarId !== sourceEvent.calendarId
-                  ) {
-                    return current;
-                  }
+        {showSelectedEventDetails && selectedEvent && (
+          <CalendarEventDetailsDialog
+            event={selectedEvent.event}
+            openRoomReminderSettings={selectedEvent.openRoomReminderSettings}
+            expectedRoomId={selectedEvent.expectedRoomId}
+            calendarSnapshot={
+              selectedEvent.openRoomReminderSettings
+                ? { repository: calendarRepository, state: calendars }
+                : undefined
+            }
+            recurrenceId={selectedEvent.recurrenceId}
+            sourceEvent={selectedEvent.sourceEvent}
+            viewerTimezone={viewerTimezone}
+            onSourceEventChange={(sourceEvent) =>
+              setSelectedEvent((current) => {
+                if (
+                  !current ||
+                  current.sourceEvent.id !== sourceEvent.id ||
+                  current.sourceEvent.calendarId !== sourceEvent.calendarId
+                ) {
+                  return current;
+                }
 
-                  // Reproject from the saved resource so occurrence selections keep
-                  // their original recurrence identity and projected timing.
-                  const selectedEvent = current.recurrenceId
-                    ? projectCalendarEventOccurrenceByRecurrenceId(
-                        sourceEvent,
-                        current.recurrenceId,
-                        viewerTimezone,
-                      )?.event
-                    : sourceEvent;
+                // Reproject from the saved resource so occurrence selections keep
+                // their original recurrence identity and projected timing.
+                const selectedEvent = current.recurrenceId
+                  ? projectCalendarEventOccurrenceByRecurrenceId(
+                      sourceEvent,
+                      current.recurrenceId,
+                      viewerTimezone,
+                    )?.event
+                  : sourceEvent;
 
-                  return {
-                    ...current,
-                    event: selectedEvent ?? current.event,
-                    sourceEvent,
-                  };
-                })
-              }
-              onClose={() => setSelectedEvent(undefined)}
-            />
-          )}
+                return {
+                  ...current,
+                  event: selectedEvent ?? current.event,
+                  sourceEvent,
+                };
+              })
+            }
+            onClose={() => setSelectedEvent(undefined)}
+          />
+        )}
       </>
     );
   };

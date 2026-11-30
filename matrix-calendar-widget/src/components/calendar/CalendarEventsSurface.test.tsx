@@ -19,13 +19,18 @@ import {
   CalendarEvent,
   InMemoryCalendarRepository,
 } from '@matrix-calendar-widget/calendar';
+import type { WidgetApi } from '@matrix-widget-toolkit/api';
+import { WidgetApiMockProvider } from '@matrix-widget-toolkit/react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Profiler, PropsWithChildren } from 'react';
+import { Profiler, useState, type PropsWithChildren } from 'react';
+import { of } from 'rxjs';
 import { vi } from 'vitest';
 import {
   CalendarRepositoryProvider,
   useInvalidateCalendarRepository,
+  type CalendarListWithAvailability,
+  type CalendarRoomCapabilities,
 } from '../../calendar';
 import { GatewayCalendarRepository } from '../../calendar/GatewayCalendarRepository';
 import { CalendarEventsSurface } from './CalendarEventsSurface';
@@ -518,6 +523,180 @@ describe('<CalendarEventsSurface />', () => {
 
     expect(await screen.findByText('Team planning')).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('keeps handoff details through a same-room refresh and unmounts on denial before passive effects', async () => {
+    const roomCalendar: Calendar = {
+      ...calendars[0],
+      operatorManaged: true,
+    };
+    const roomEvent = events[0];
+    const capabilities: CalendarRoomCapabilities = {
+      calendarId: roomCalendar.id,
+      roomId: '!current-room:example.test',
+      canReadEvents: true,
+      canWriteEvents: true,
+      canManageReminders: true,
+    };
+    const authorizedResult: CalendarListWithAvailability = {
+      calendars: [roomCalendar],
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+      roomCapabilities: capabilities,
+    };
+    const deniedResult: CalendarListWithAvailability = {
+      calendars: [],
+      partialAvailability: false,
+      canManageCalendarCollections: false,
+    };
+    const pendingRefreshes: Array<
+      (result: CalendarListWithAvailability) => void
+    > = [];
+    let availabilityCallCount = 0;
+    const repository = Object.assign(
+      new InMemoryCalendarRepository({
+        calendars: [roomCalendar],
+        events: [roomEvent],
+      }),
+      {
+        getRoomCalendarCapabilities: vi.fn().mockResolvedValue(capabilities),
+        listCalendarsWithAvailability: vi.fn().mockImplementation(() => {
+          availabilityCallCount += 1;
+          if (availabilityCallCount === 1) {
+            return Promise.resolve(authorizedResult);
+          }
+          return new Promise<CalendarListWithAvailability>((resolve) => {
+            pendingRefreshes.push((result) => resolve(result));
+          });
+        }),
+        listEventsWithAvailability: vi.fn().mockResolvedValue({
+          events: [roomEvent],
+          diagnostics: [],
+          partialAvailability: false,
+        }),
+        listRoomReminderRecipients: vi.fn().mockResolvedValue([]),
+        listRoomReminderAlarmOptions: vi.fn().mockResolvedValue([]),
+        listRoomReminderConfigurations: vi.fn().mockResolvedValue([]),
+        enableRoomReminder: vi.fn(),
+        disableRoomReminder: vi.fn(),
+      },
+    );
+    let invalidateCalendars: (() => void) | undefined;
+    let denialResponseStarted = false;
+    const dialogPresenceInDenialCommit: boolean[] = [];
+
+    function HandoffSurface() {
+      invalidateCalendars = useInvalidateCalendarRepository();
+      const [handoff, setHandoff] = useState<
+        { event: CalendarEvent; roomId: string } | undefined
+      >({ event: roomEvent, roomId: capabilities.roomId! });
+
+      return (
+        <Profiler
+          id="calendar-surface"
+          onRender={() => {
+            if (denialResponseStarted) {
+              dialogPresenceInDenialCommit.push(
+                Boolean(
+                  screen.queryByRole('dialog', { name: roomEvent.title }),
+                ),
+              );
+            }
+          }}
+        >
+          <CalendarEventsSurface
+            filters={{
+              startDate: '2026-09-25T00:00:00Z',
+              endDate: '2026-09-25T23:59:59Z',
+            }}
+            notificationHandoffEvent={handoff?.event}
+            notificationHandoffRoomId={handoff?.roomId}
+            onNotificationHandoffComplete={() => setHandoff(undefined)}
+            onShowMore={() => undefined}
+            view="list"
+          />
+        </Profiler>
+      );
+    }
+
+    function HandoffWrapper({ children }: PropsWithChildren<{}>) {
+      return (
+        <WidgetApiMockProvider
+          value={
+            {
+              receiveStateEvents: vi.fn().mockResolvedValue([]),
+              observeStateEvents: vi.fn().mockReturnValue(of()),
+            } as unknown as WidgetApi
+          }
+        >
+          <CalendarRepositoryProvider repository={repository}>
+            {children}
+          </CalendarRepositoryProvider>
+        </WidgetApiMockProvider>
+      );
+    }
+
+    render(<HandoffSurface />, { wrapper: HandoffWrapper });
+
+    const details = await screen.findByRole('dialog', {
+      name: roomEvent.title,
+    });
+    await waitFor(() => {
+      expect(
+        repository.listCalendarsWithAvailability.mock.calls.length,
+      ).toBeGreaterThan(1);
+      expect(pendingRefreshes).toHaveLength(1);
+    });
+    expect(screen.getByText('Event saved in Team calendar.')).toBeVisible();
+    expect(within(details).getByRole('button', { name: 'Edit' })).toBeEnabled();
+    expect(
+      within(details).getByRole('button', { name: 'Delete' }),
+    ).toBeEnabled();
+    expect(
+      await within(details).findByRole('button', {
+        name: 'Close Matrix room notifications',
+      }),
+    ).toHaveAttribute('aria-expanded', 'true');
+    const sameRoomCallCount =
+      repository.listCalendarsWithAvailability.mock.calls.length;
+    act(() => invalidateCalendars?.());
+    await waitFor(() => {
+      expect(
+        repository.listCalendarsWithAvailability.mock.calls.length,
+      ).toBeGreaterThan(sameRoomCallCount);
+      expect(pendingRefreshes.length).toBeGreaterThan(0);
+    });
+    expect(details).toBeVisible();
+
+    const sameRoomRefreshes = pendingRefreshes.splice(0);
+    await act(async () => {
+      sameRoomRefreshes.forEach((resolve) => resolve(authorizedResult));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(details).toBeVisible());
+
+    const deniedCallCount =
+      repository.listCalendarsWithAvailability.mock.calls.length;
+    act(() => invalidateCalendars?.());
+    await waitFor(() => {
+      expect(
+        repository.listCalendarsWithAvailability.mock.calls.length,
+      ).toBeGreaterThan(deniedCallCount);
+      expect(pendingRefreshes.length).toBeGreaterThan(0);
+    });
+    denialResponseStarted = true;
+    const deniedRefreshes = pendingRefreshes.splice(0);
+    await act(async () => {
+      deniedRefreshes.forEach((resolve) => resolve(deniedResult));
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: roomEvent.title }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(dialogPresenceInDenialCommit).toContain(false);
   });
 
   it('hides and shows events with lightweight calendar visibility controls', async () => {
