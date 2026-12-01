@@ -53,5 +53,6 @@ and protect the device token and private keys. Losing or replacing a device
 changes the Matrix transaction namespace; pending reminders need reconciliation
 before a reset. The transaction history grows with homeserver transactions and
 is indexed in PostgreSQL; it is retained to recognize arbitrarily old retries.
-Matrix sends remain subject to the encryption cutover race and are not exactly
-once. Synthetic homeserver tests do not certify a deployment.
+Membership or device changes between the last refresh and key sharing can race
+a send; rotating each message cannot eliminate that interval. Matrix sends also
+remain subject to the encryption cutover race and are not exactly once. Synthetic homeserver tests do not certify a deployment.

@@ -17,11 +17,58 @@
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AppserviceCryptoClient } from './AppserviceCryptoClient';
+import {
+  AppserviceCryptoClient,
+  matchesPublishedDeviceKeys,
+} from './AppserviceCryptoClient';
 import type { AppserviceCryptoDevice } from './AppserviceCryptoDevice';
 import { CryptoCompatibleMatrixClient } from './CryptoCompatibleMatrixClient';
 
 describe('AppserviceCryptoClient', () => {
+  it('requires both locally stored identity keys to match the homeserver device', () => {
+    const identity = { deviceEd25519: 'ed-key', deviceCurve25519: 'curve-key' };
+    const device = {
+      user_id: '@service:example.test',
+      device_id: 'DEVICE',
+      keys: { 'ed25519:DEVICE': 'ed-key', 'curve25519:DEVICE': 'curve-key' },
+    };
+    const published = {
+      failures: {},
+      device_keys: { '@service:example.test': { DEVICE: device } },
+    };
+    expect(
+      matchesPublishedDeviceKeys(
+        identity,
+        published,
+        '@service:example.test',
+        'DEVICE',
+      ),
+    ).toBe(true);
+    expect(
+      matchesPublishedDeviceKeys(
+        { ...identity, deviceCurve25519: 'other' },
+        published,
+        '@service:example.test',
+        'DEVICE',
+      ),
+    ).toBe(false);
+    expect(
+      matchesPublishedDeviceKeys(
+        { ...identity, deviceEd25519: 'other' },
+        published,
+        '@service:example.test',
+        'DEVICE',
+      ),
+    ).toBe(false);
+    expect(
+      matchesPublishedDeviceKeys(
+        identity,
+        { ...published, failures: { 'example.test': {} } },
+        '@service:example.test',
+        'DEVICE',
+      ),
+    ).toBe(false);
+  });
   it('refuses a missing or empty crypto database for an existing device', async () => {
     const directory = await mkdtemp(
       path.join(os.tmpdir(), 'appservice-client-'),

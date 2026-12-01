@@ -407,8 +407,9 @@ is not ready. A failed or rejected transaction restores the hold; after its
 ordered retry and confirmation that the backlog has drained, release again. If
 more than 128 distinct rejected transactions cannot
 be tracked, delivery remains blocked until restart and the recovery procedure below. The sender refreshes the current
-device list and uses a new outbound room key for each message. Requests
-are limited to 2 MiB; configure the homeserver and proxy accordingly.
+device list and uses a new outbound room key for each message. Membership or
+device changes between the last refresh and key sharing can still race a send;
+key rotation does not eliminate that interval. Requests are limited to 2 MiB; configure the homeserver and proxy accordingly.
 
 An unclean shutdown or a shutdown with rejected transactions leaves a durable
 recovery hold. Stop all other service replicas and reconcile the homeserver's
@@ -419,12 +420,20 @@ or `{"no_pending":true}` only when the queue is known to be empty. The gateway a
 with each remaining transaction in homeserver queue order, and finally send
 `{"no_pending":true}` after verifying the queue is empty. The gateway does not
 discard the homeserver queue. Follow the ordinary drain and release procedure
-above. The operator must establish the correct ordering externally: the server
-cannot reconstruct an overloaded request that was never committed. If a crypto
+above. The operator must establish the correct ordering externally from the
+homeserver's own queue and operational records: this gateway does not expose a
+homeserver catch-up barrier or reconstruct an overloaded request that was never
+committed. If that ordering or an empty queue cannot be established, keep ingress
+held. If a crypto
 update was interrupted, recovery returns 409 and the gateway keeps ingress held;
 restore a known-consistent, stopped-server backup of both the crypto directory
 and reminder database and reconcile the homeserver queue and any messages sent
-since that backup. An SDK initialization interrupted by loss of ownership or an
+since that backup, including acknowledged inbound transactions, device-key
+uploads and accepted reminders. Stop the former process and ensure its in-flight
+work has settled before reconciling. A restored backup cannot itself recreate an
+update that the homeserver already acknowledged; if the missing updates cannot
+be recovered or otherwise reconciled, keep delivery disabled. An SDK
+initialization interrupted by loss of ownership or an
 encrypted send interrupted before completion also leaves this hold, including a
 failed HTTP send whose outcome is uncertain. Settled failures before the send
 request clear the marker while the same owner remains active. Never clear

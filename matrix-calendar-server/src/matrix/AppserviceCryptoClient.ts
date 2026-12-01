@@ -107,9 +107,66 @@ export class AppserviceCryptoClient {
       await client.crypto.prepare(await client.getJoinedRooms());
       if (client.crypto.clientDeviceId !== credential.deviceId)
         throw new Error();
+      const identity = client.crypto as unknown as {
+        deviceEd25519?: unknown;
+        deviceCurve25519?: unknown;
+      };
+      const published = await client.getUserDevices([credential.userId]);
+      if (
+        !matchesPublishedDeviceKeys(
+          identity,
+          published,
+          credential.userId,
+          credential.deviceId,
+        )
+      )
+        throw new Error();
       return client;
     } catch {
       throw new Error('Appservice crypto client unavailable');
     }
   }
+}
+
+/** Compare the SDK's locked-version public identity with the homeserver device. */
+export function matchesPublishedDeviceKeys(
+  identity: { deviceEd25519?: unknown; deviceCurve25519?: unknown },
+  published: unknown,
+  userId: string,
+  deviceId: string,
+): boolean {
+  if (!published || typeof published !== 'object' || Array.isArray(published))
+    return false;
+  const result = published as {
+    failures?: unknown;
+    device_keys?: Record<
+      string,
+      Record<
+        string,
+        {
+          user_id?: unknown;
+          device_id?: unknown;
+          keys?: Record<string, unknown>;
+        }
+      >
+    >;
+  };
+  if (
+    !result.failures ||
+    typeof result.failures !== 'object' ||
+    Array.isArray(result.failures) ||
+    Object.keys(result.failures).length
+  )
+    return false;
+  const device = result.device_keys?.[userId]?.[deviceId];
+  return (
+    typeof identity.deviceEd25519 === 'string' &&
+    identity.deviceEd25519.length > 0 &&
+    typeof identity.deviceCurve25519 === 'string' &&
+    identity.deviceCurve25519.length > 0 &&
+    device?.user_id === userId &&
+    device.device_id === deviceId &&
+    device.keys?.[`ed25519:${deviceId}`] === identity.deviceEd25519 &&
+    device.keys?.[`curve25519:${deviceId}`] === identity.deviceCurve25519
+  );
 }
