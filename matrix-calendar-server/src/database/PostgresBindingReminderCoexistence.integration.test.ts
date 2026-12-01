@@ -473,6 +473,10 @@ describeWithDatabase('shared PostgreSQL binding and reminder database', () => {
       'DEVICE',
       true,
     );
+    expect(await reminder.beginAppserviceCryptoIngressSession(deviceKey)).toBe(
+      true,
+    );
+    await cryptoStore.begin('synthetic-transaction');
     await cryptoStore.complete(
       'synthetic-transaction',
       { signed_curve25519: 3 },

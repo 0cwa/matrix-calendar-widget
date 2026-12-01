@@ -24,6 +24,10 @@ export class AppserviceCryptoGateway {
   private pending = 0;
   private sequence = 0;
   private readonly parser = raw({ type: 'application/json', limit: '2mb' });
+  private readonly recoveryParser = raw({
+    type: 'application/json',
+    limit: '1kb',
+  });
   constructor(
     private readonly token: string,
     private readonly releaseToken: string,
@@ -33,15 +37,52 @@ export class AppserviceCryptoGateway {
   use(req: Request, res: Response, next: NextFunction): void {
     if (req.path.startsWith('/_matrix/app/v1/crypto')) {
       if (
-        req.path !== '/_matrix/app/v1/crypto/release' ||
         req.method !== 'POST' ||
-        req.url.includes('?')
+        req.url.includes('?') ||
+        ![
+          '/_matrix/app/v1/crypto/release',
+          '/_matrix/app/v1/crypto/recover',
+        ].includes(req.path)
       ) {
         res.status(404).end();
         return;
       }
       if (!authorized(req, this.releaseToken)) {
         res.status(401).end();
+        return;
+      }
+      if (req.path.endsWith('/recover')) {
+        this.recoveryParser(req, res, (error: unknown) => {
+          if (error || !Buffer.isBuffer(req.body)) {
+            res.status(400).end();
+            return;
+          }
+          let body: unknown;
+          try {
+            body = JSON.parse(req.body.toString('utf8'));
+          } catch {
+            res.status(400).end();
+            return;
+          }
+          if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            res.status(400).end();
+            return;
+          }
+          const record = body as Record<string, unknown>;
+          const keys = Object.keys(record);
+          const expectedId =
+            keys.length === 1 &&
+            typeof record.expected_transaction_id === 'string'
+              ? record.expected_transaction_id
+              : keys.length === 1 && record.no_pending === true
+                ? null
+                : undefined;
+          if (expectedId === undefined) {
+            res.status(400).end();
+            return;
+          }
+          void this.recover(expectedId, res);
+        });
         return;
       }
       if (
@@ -127,6 +168,19 @@ export class AppserviceCryptoGateway {
         return undefined;
       },
     );
+  }
+
+  private async recover(
+    expectedId: string | null,
+    res: Response,
+  ): Promise<void> {
+    try {
+      if (await this.runtime.recoverAfterUnclean(expectedId))
+        res.status(204).end();
+      else res.status(409).end();
+    } catch {
+      res.status(503).end();
+    }
   }
 
   private async release(res: Response): Promise<void> {

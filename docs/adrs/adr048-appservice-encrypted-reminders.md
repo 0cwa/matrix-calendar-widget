@@ -35,6 +35,10 @@ Require a newly processed transaction and no pending or rejected ingress before
 release; an already completed replay does not count. A new transaction is a
 reachability signal, not a general catch-up barrier. Failed or rejected ingress
 restores the hold and its ordered retry must complete before another release.
+A durable ingress fence holds processing after an unclean shutdown until an
+operator reconciles the oldest pending homeserver transaction. A durable
+in-flight marker prevents replay after an ambiguous crypto update; recovery
+then requires a consistent crypto-directory and database restore.
 Current membership, power, binding, reminder claim and room encryption checks
 remain independent. The service assumes one replica.
 

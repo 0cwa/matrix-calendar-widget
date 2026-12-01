@@ -327,45 +327,49 @@ const matrixClientFactoryHelper = {
   }),
 };
 
-const appserviceCryptoRuntimeFactory: FactoryProvider<AppserviceCryptoRuntime | null> =
-  {
-    provide: ModuleProviderToken.APPSERVICE_CRYPTO_RUNTIME,
-    useFactory: (config: IAppConfiguration, store: RoomReminderStore) => {
-      if (
-        !config.application_service_crypto_hs_token &&
-        !config.application_service_crypto_release_token
-      )
-        return null;
-      if (
-        !config.application_service_crypto_hs_token ||
-        !config.application_service_crypto_release_token ||
-        !config.enable_crypto ||
-        config.room_calendar_principal_mode !== 'appservice' ||
-        !config.application_service_token ||
-        !config.application_service_user_id ||
-        config.application_service_crypto_hs_token ===
-          config.application_service_token ||
-        config.application_service_crypto_release_token ===
-          config.application_service_token ||
-        config.application_service_crypto_release_token ===
-          config.application_service_crypto_hs_token ||
-        !(store instanceof PostgresRoomReminderStore)
-      ) {
-        throw new Error('Appservice crypto configuration is invalid');
-      }
-      return new AppserviceCryptoRuntime(
-        config.homeserver_url,
-        config.application_service_user_id,
-        config.application_service_token,
-        path.join(config.data_path, config.crypto_data_path),
-        store,
-      );
-    },
-    inject: [
-      ModuleProviderToken.APP_CONFIGURATION,
-      ModuleProviderToken.ROOM_REMINDER_STORE,
-    ],
-  };
+const appserviceCryptoRuntimeFactory: FactoryProvider<
+  Promise<AppserviceCryptoRuntime | null>
+> = {
+  provide: ModuleProviderToken.APPSERVICE_CRYPTO_RUNTIME,
+  useFactory: async (config: IAppConfiguration, store: RoomReminderStore) => {
+    if (
+      !config.application_service_crypto_hs_token &&
+      !config.application_service_crypto_release_token
+    )
+      return null;
+    if (
+      !config.application_service_crypto_hs_token ||
+      !config.application_service_crypto_release_token ||
+      !config.enable_crypto ||
+      config.room_calendar_principal_mode !== 'appservice' ||
+      !config.application_service_token ||
+      !config.application_service_user_id ||
+      config.application_service_crypto_hs_token ===
+        config.application_service_token ||
+      config.application_service_crypto_release_token ===
+        config.application_service_token ||
+      config.application_service_crypto_release_token ===
+        config.application_service_crypto_hs_token ||
+      !(store instanceof PostgresRoomReminderStore)
+    ) {
+      throw new Error('Appservice crypto configuration is invalid');
+    }
+    const runtime = new AppserviceCryptoRuntime(
+      config.homeserver_url,
+      config.application_service_user_id,
+      config.application_service_token,
+      path.join(config.data_path, config.crypto_data_path),
+      store,
+    );
+    await runtime.initializeIngressFence();
+    store.registerBeforeClose(() => runtime.onApplicationShutdown());
+    return runtime;
+  },
+  inject: [
+    ModuleProviderToken.APP_CONFIGURATION,
+    ModuleProviderToken.ROOM_REMINDER_STORE,
+  ],
+};
 
 const matrixClientFactory: FactoryProvider<Promise<MatrixClient>> = {
   provide: MatrixClient,

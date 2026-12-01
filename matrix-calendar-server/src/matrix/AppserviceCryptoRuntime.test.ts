@@ -156,7 +156,7 @@ describe('AppserviceCryptoRuntime', () => {
       jest.restoreAllMocks();
     }
   });
-  it('blocks sends until every rejected ingress transaction is retried', () => {
+  it('blocks sends until every rejected ingress transaction is retried', async () => {
     const runtime = new AppserviceCryptoRuntime(
       'https://matrix.example.test',
       '@service:example.test',
@@ -164,6 +164,8 @@ describe('AppserviceCryptoRuntime', () => {
       '/unused',
       {} as PostgresRoomReminderStore,
     );
+    (runtime as unknown as { recoveryRequired: boolean }).recoveryRequired =
+      false;
     runtime.beginIngress();
     expect(runtime.isIngressHealthy()).toBe(false);
     runtime.endIngress();
@@ -190,7 +192,7 @@ describe('AppserviceCryptoRuntime', () => {
       runtime.confirmIngress(`transaction-${index}`);
     expect(runtime.isIngressHealthy()).toBe(false);
   });
-  it('keeps the oldest rejected transaction ahead of later retries', () => {
+  it('keeps the oldest rejected transaction ahead of later retries', async () => {
     const runtime = new AppserviceCryptoRuntime(
       'https://matrix.example.test',
       '@service:example.test',
@@ -198,6 +200,8 @@ describe('AppserviceCryptoRuntime', () => {
       '/unused',
       {} as PostgresRoomReminderStore,
     );
+    (runtime as unknown as { recoveryRequired: boolean }).recoveryRequired =
+      false;
     runtime.rejectIngress('B', 33);
     runtime.rejectIngress('C', 34);
     expect(runtime.canProcessIngress('earlier', 32)).toBe(true);
@@ -205,6 +209,45 @@ describe('AppserviceCryptoRuntime', () => {
     expect(runtime.canAdmitIngress('B')).toBe(true);
     runtime.confirmIngress('B');
     expect(runtime.canAdmitIngress('C')).toBe(true);
+  });
+
+  it('requires reconciliation after an unclean restart and orders its oldest transaction first', async () => {
+    const store = {
+      beginAppserviceCryptoIngressSession: jest.fn().mockResolvedValue(false),
+      canRecoverAppserviceCryptoIngress: jest.fn().mockResolvedValue(true),
+    } as unknown as PostgresRoomReminderStore;
+    const runtime = new AppserviceCryptoRuntime(
+      'https://matrix.example.test',
+      '@service:example.test',
+      'service-token',
+      '/unused',
+      store,
+    );
+    await runtime.initializeIngressFence();
+    runtime.rejectIngress('C', 0);
+    expect(await runtime.recoverAfterUnclean(null)).toBe(false);
+    expect(await runtime.recoverAfterUnclean('B')).toBe(true);
+    expect(runtime.canAdmitIngress('C')).toBe(false);
+    expect(runtime.canAdmitIngress('B')).toBe(true);
+    runtime.confirmIngress('B');
+    expect(runtime.canAdmitIngress('C')).toBe(true);
+  });
+
+  it('refuses recovery of an ambiguous crypto update', async () => {
+    const store = {
+      beginAppserviceCryptoIngressSession: jest.fn().mockResolvedValue(false),
+      canRecoverAppserviceCryptoIngress: jest.fn().mockResolvedValue(false),
+    } as unknown as PostgresRoomReminderStore;
+    const runtime = new AppserviceCryptoRuntime(
+      'https://matrix.example.test',
+      '@service:example.test',
+      'service-token',
+      '/unused',
+      store,
+    );
+    await runtime.initializeIngressFence();
+    expect(await runtime.recoverAfterUnclean('B')).toBe(false);
+    expect(runtime.canAdmitIngress('B')).toBe(false);
   });
 
   it('holds delivery on every new runtime until an operator releases a fresh, healthy stream', async () => {
@@ -215,6 +258,8 @@ describe('AppserviceCryptoRuntime', () => {
       '/unused',
       {} as PostgresRoomReminderStore,
     );
+    (runtime as unknown as { recoveryRequired: boolean }).recoveryRequired =
+      false;
     const transactions = {
       hasReceivedTransaction: jest.fn().mockReturnValue(false),
     };

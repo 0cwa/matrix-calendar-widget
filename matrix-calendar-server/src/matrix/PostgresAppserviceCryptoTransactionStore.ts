@@ -57,6 +57,13 @@ export class PostgresAppserviceCryptoTransactionStore implements AppserviceCrypt
     return rows.length === 1;
   }
 
+  async begin(id: string): Promise<void> {
+    const rows = await this
+      .sql`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET inflight_hash = ${hash(id)} WHERE device_key = ${this.deviceKey} AND dirty = true AND inflight_hash IS NULL RETURNING device_key`;
+    if (rows.length !== 1)
+      throw new Error('Appservice crypto update requires recovery');
+  }
+
   async loadKeyState(): Promise<{
     counts: SyncArgs[1];
     fallback: SyncArgs[2];
@@ -83,6 +90,10 @@ export class PostgresAppserviceCryptoTransactionStore implements AppserviceCrypt
         await transaction`UPDATE matrix_calendar.appservice_crypto_devices SET counts = ${transaction.json(counts)}, fallback = ${transaction.json(fallback)} WHERE device_key = ${this.deviceKey} AND device_id = ${this.deviceId} RETURNING device_key`;
       if (updated.length !== 1)
         throw new Error('Appservice crypto state unavailable');
+      const fence =
+        await transaction`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET inflight_hash = NULL WHERE device_key = ${this.deviceKey} AND dirty = true AND inflight_hash = ${hash(id)} RETURNING device_key`;
+      if (fence.length !== 1)
+        throw new Error('Appservice crypto update requires recovery');
       await transaction`INSERT INTO matrix_calendar.appservice_crypto_transactions (device_key, transaction_hash) VALUES (${this.deviceKey}, ${hash(id)}) ON CONFLICT DO NOTHING`;
     });
   }

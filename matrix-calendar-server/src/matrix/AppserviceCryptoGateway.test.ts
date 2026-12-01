@@ -231,8 +231,11 @@ describe('AppserviceCryptoGateway', () => {
       '@service:example.test',
       'service-token',
       '/unused',
-      {} as PostgresRoomReminderStore,
+      {
+        beginAppserviceCryptoIngressSession: async () => true,
+      } as unknown as PostgresRoomReminderStore,
     );
+    await runtime.initializeIngressFence();
     jest
       .spyOn(runtime, 'start')
       .mockResolvedValue({ transactions: { process: apply } } as never);

@@ -27,16 +27,87 @@ export class AppserviceCryptoRuntime {
   private ingressOverflow = false;
   private pendingIngress = 0;
   private deliveryReleased = false;
+  private fenceOpened = false;
+  private recoveryRequired = true;
+  private shuttingDown = false;
+  private preparedTransactions?: AppserviceCryptoTransactions;
+  private finishing?: Promise<void>;
+
+  async initializeIngressFence(): Promise<void> {
+    this.fenceOpened =
+      await this.reminderStore.beginAppserviceCryptoIngressSession(
+        path.basename(this.device.directory),
+      );
+    this.recoveryRequired = !this.fenceOpened;
+  }
+
+  onModuleDestroy(): void {
+    this.shuttingDown = true;
+    this.deliveryReleased = false;
+  }
+
+  onApplicationShutdown(): Promise<void> {
+    if (!this.finishing) this.finishing = this.finishIngress();
+    return this.finishing;
+  }
+
+  private async finishIngress(): Promise<void> {
+    if (
+      !this.fenceOpened ||
+      this.pendingIngress ||
+      this.rejectedIngress.size ||
+      this.ingressOverflow ||
+      (this.starting &&
+        (!this.preparedTransactions || !this.preparedTransactions.isIdle()))
+    )
+      return;
+    try {
+      await this.reminderStore.endAppserviceCryptoIngressSession(
+        path.basename(this.device.directory),
+      );
+    } catch {
+      /* Leave the durable fence dirty if the database is unavailable. */
+    }
+  }
 
   isDeliveryReleased(): boolean {
     return this.deliveryReleased;
   }
 
   async releaseAfterCatchup(): Promise<boolean> {
+    if (!this.isIngressHealthy()) return false;
     const { transactions } = await this.start();
     if (!this.isIngressHealthy() || !transactions.hasReceivedTransaction())
       return false;
     this.deliveryReleased = true;
+    return true;
+  }
+
+  /** Called only after an operator has reconciled the homeserver queue. */
+  async recoverAfterUnclean(expectedId: string | null): Promise<boolean> {
+    if (
+      !this.recoveryRequired ||
+      this.shuttingDown ||
+      this.pendingIngress ||
+      this.ingressOverflow ||
+      (expectedId === null && this.rejectedIngress.size > 0) ||
+      (expectedId !== null && !/^[A-Za-z0-9._~-]{1,255}$/u.test(expectedId))
+    )
+      return false;
+    const canRecover =
+      await this.reminderStore.canRecoverAppserviceCryptoIngress(
+        path.basename(this.device.directory),
+      );
+    if (
+      !canRecover ||
+      !this.recoveryRequired ||
+      this.shuttingDown ||
+      this.pendingIngress
+    )
+      return false;
+    if (expectedId !== null) this.rejectIngress(expectedId, -1);
+    this.fenceOpened = true;
+    this.recoveryRequired = false;
     return true;
   }
 
@@ -57,7 +128,8 @@ export class AppserviceCryptoRuntime {
   }
 
   canAdmitIngress(id: string): boolean {
-    if (this.ingressOverflow) return false;
+    if (this.ingressOverflow || this.recoveryRequired || this.shuttingDown)
+      return false;
     const first = this.firstRejected();
     return !first || first.id === id;
   }
@@ -83,6 +155,8 @@ export class AppserviceCryptoRuntime {
   isIngressHealthy(): boolean {
     return (
       !this.ingressOverflow &&
+      !this.recoveryRequired &&
+      !this.shuttingDown &&
       this.pendingIngress === 0 &&
       this.rejectedIngress.size === 0
     );
@@ -158,15 +232,14 @@ export class AppserviceCryptoRuntime {
           false,
         );
       if (!client.crypto) throw new Error();
-      return {
-        client,
-        transactions: new AppserviceCryptoTransactions(
-          client.crypto,
-          credential.userId,
-          credential.deviceId,
-          store,
-        ),
-      };
+      const transactions = new AppserviceCryptoTransactions(
+        client.crypto,
+        credential.userId,
+        credential.deviceId,
+        store,
+      );
+      this.preparedTransactions = transactions;
+      return { client, transactions };
     } catch {
       throw new Error('Appservice crypto runtime unavailable');
     }

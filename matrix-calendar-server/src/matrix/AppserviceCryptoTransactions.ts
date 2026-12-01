@@ -19,6 +19,7 @@ import type { CryptoClient } from 'matrix-bot-sdk';
 type SyncArgs = Parameters<CryptoClient['updateSyncData']>;
 export interface AppserviceCryptoTransactionStore {
   isComplete(id: string): Promise<boolean>;
+  begin(id: string): Promise<void>;
   loadKeyState(): Promise<{ counts: SyncArgs[1]; fallback: SyncArgs[2] }>;
   complete(
     id: string,
@@ -33,6 +34,10 @@ export class AppserviceCryptoTransactions {
   private pending = 0;
   private blockedTransaction?: string;
   private receivedTransaction = false;
+
+  isIdle(): boolean {
+    return this.pending === 0;
+  }
 
   hasReceivedTransaction(): boolean {
     return this.receivedTransaction && !this.blockedTransaction;
@@ -100,6 +105,7 @@ export class AppserviceCryptoTransactions {
           this.blockedTransaction = undefined;
           return;
         }
+        await this.store.begin(id);
         const previous = await this.store.loadKeyState();
         const counts = transaction.counts ?? previous.counts;
         const fallback = transaction.fallback ?? previous.fallback;

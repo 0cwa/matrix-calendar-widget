@@ -28,6 +28,7 @@ describe('AppserviceCryptoTransactions', () => {
   };
   const store: AppserviceCryptoTransactionStore = {
     isComplete: jest.fn(async (id) => completed.has(id)),
+    begin: jest.fn(async () => undefined),
     loadKeyState: jest.fn(async () => ({ counts: {}, fallback: [] })),
     complete: jest.fn(async (id) => {
       completed.add(id);
@@ -41,6 +42,7 @@ describe('AppserviceCryptoTransactions', () => {
     (store.isComplete as jest.Mock).mockImplementation(async (id: string) =>
       completed.has(id),
     );
+    (store.begin as jest.Mock).mockResolvedValue(undefined);
     (store.loadKeyState as jest.Mock).mockResolvedValue({
       counts: {},
       fallback: [],
@@ -108,6 +110,36 @@ describe('AppserviceCryptoTransactions', () => {
     expect(crypto.updateSyncData).not.toHaveBeenCalled();
     release();
     await Promise.all([first, second]);
+    expect(crypto.updateSyncData).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replay a crypto update if durable completion fails', async () => {
+    let inflight = false;
+    (store.begin as jest.Mock).mockImplementation(async () => {
+      if (inflight) throw new Error('recovery required');
+      inflight = true;
+    });
+    (store.complete as jest.Mock).mockRejectedValue(
+      new Error('database unavailable'),
+    );
+    const processor = new AppserviceCryptoTransactions(
+      crypto,
+      user,
+      'DEVICE',
+      store,
+    );
+    await expect(
+      processor.process('interrupted', { events: [] }),
+    ).rejects.toThrow();
+    const restarted = new AppserviceCryptoTransactions(
+      crypto,
+      user,
+      'DEVICE',
+      store,
+    );
+    await expect(
+      restarted.process('interrupted', { events: [] }),
+    ).rejects.toThrow();
     expect(crypto.updateSyncData).toHaveBeenCalledTimes(1);
   });
 

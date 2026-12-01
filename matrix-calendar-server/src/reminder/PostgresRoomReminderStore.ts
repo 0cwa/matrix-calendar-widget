@@ -202,6 +202,11 @@ const reminderStoreMigrations = [
         counts jsonb NOT NULL DEFAULT '{}'::jsonb,
         fallback jsonb NOT NULL DEFAULT '[]'::jsonb
       );
+      CREATE TABLE matrix_calendar.appservice_crypto_ingress_sessions (
+        device_key text PRIMARY KEY CHECK (device_key ~ '^[a-f0-9]{64}$'),
+        dirty boolean NOT NULL,
+        inflight_hash text CHECK (inflight_hash IS NULL OR inflight_hash ~ '^[a-f0-9]{64}$')
+      );
       CREATE TABLE matrix_calendar.appservice_crypto_transactions (
         device_key text NOT NULL REFERENCES matrix_calendar.appservice_crypto_devices(device_key),
         transaction_hash text NOT NULL CHECK (transaction_hash ~ '^[a-f0-9]{64}$'),
@@ -267,7 +272,51 @@ function readConfigurationRow(
 export class PostgresRoomReminderStore implements RoomReminderStore {
   readonly enabled = true;
 
+  private readonly beforeClose: Array<() => Promise<void>> = [];
+
   constructor(private readonly sql: Sql) {}
+
+  registerBeforeClose(action: () => Promise<void>): void {
+    this.beforeClose.push(action);
+  }
+
+  /** A dirty session fences all ingress after an unclean stop or ambiguous update. */
+  async beginAppserviceCryptoIngressSession(
+    deviceKey: string,
+  ): Promise<boolean> {
+    if (!/^[a-f0-9]{64}$/u.test(deviceKey))
+      throw new Error('Invalid crypto device');
+    return this.sql.begin(async (transaction) => {
+      await transaction`INSERT INTO matrix_calendar.appservice_crypto_ingress_sessions (device_key, dirty) VALUES (${deviceKey}, false) ON CONFLICT DO NOTHING`;
+      const rows =
+        await transaction`SELECT dirty, inflight_hash FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${deviceKey} FOR UPDATE`;
+      if (
+        rows.length !== 1 ||
+        rows[0].dirty !== false ||
+        rows[0].inflight_hash !== null
+      )
+        return false;
+      await transaction`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET dirty = true WHERE device_key = ${deviceKey}`;
+      return true;
+    });
+  }
+
+  async endAppserviceCryptoIngressSession(deviceKey: string): Promise<void> {
+    const rows = await this
+      .sql`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET dirty = false WHERE device_key = ${deviceKey} AND dirty = true AND inflight_hash IS NULL RETURNING device_key`;
+    if (rows.length !== 1)
+      throw new Error('Appservice crypto ingress fence unavailable');
+  }
+
+  async canRecoverAppserviceCryptoIngress(deviceKey: string): Promise<boolean> {
+    const rows = await this
+      .sql`SELECT dirty, inflight_hash FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${deviceKey}`;
+    return (
+      rows.length === 1 &&
+      rows[0].dirty === true &&
+      rows[0].inflight_hash === null
+    );
+  }
 
   async getAppserviceCryptoDeviceId(
     deviceKey: string,
@@ -317,6 +366,7 @@ export class PostgresRoomReminderStore implements RoomReminderStore {
    * this adapter's module-destroy phase can race an in-flight scheduler scan.
    */
   async onApplicationShutdown(): Promise<void> {
+    await Promise.all(this.beforeClose.map((action) => action()));
     await this.sql.end({ timeout: 5 });
   }
 

@@ -406,10 +406,25 @@ or logs. The endpoint returns 204 when the hold is released and 409 if ingress
 is not ready. A failed or rejected transaction restores the hold; after its
 ordered retry and confirmation that the backlog has drained, release again. If
 more than 128 distinct rejected transactions cannot
-be tracked, delivery remains blocked until restart; confirm the homeserver
-backlog is drained before re-enabling it. The sender refreshes the current
+be tracked, delivery remains blocked until restart and the recovery procedure below. The sender refreshes the current
 device list and uses a new outbound room key for each message. Requests
 are limited to 2 MiB; configure the homeserver and proxy accordingly.
+
+An unclean shutdown or a shutdown with rejected transactions leaves a durable
+recovery hold. Stop all other service replicas and reconcile the homeserver's
+pending appservice queue before using the operator token on
+`POST /_matrix/app/v1/crypto/recover`. Send JSON containing exactly
+`{"expected_transaction_id":"<oldest-pending-id>"}` when transactions remain,
+or `{"no_pending":true}` only when the queue is known to be empty. The gateway
+then accepts the identified oldest transaction before later retries; it does not
+discard the homeserver queue. Follow the ordinary drain and release procedure
+above. The operator must establish the correct ordering externally: the server
+cannot reconstruct an overloaded request that was never committed. If a crypto
+update was interrupted, recovery returns 409 and the gateway keeps ingress held;
+restore a known-consistent, stopped-server backup of both the crypto directory
+and reminder database and reconcile the homeserver queue. Never clear database
+fences manually. A clean shutdown with no pending or rejected transactions
+allows the next process to start normally, subject to the delivery hold.
 
 Persist the entire appservice crypto directory beneath `STORAGE_FILE_DATA_PATH`
 and `CRYPTO_DATA_PATH`. It includes a device access token and private keys;
