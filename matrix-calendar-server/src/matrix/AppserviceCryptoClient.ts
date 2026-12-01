@@ -31,25 +31,45 @@ export class AppserviceCryptoClient {
     private readonly homeserverUrl: string,
   ) {}
 
-  start(): Promise<CryptoCompatibleMatrixClient> {
-    this.starting ??= this.prepare();
+  start(allowUninitialized = false): Promise<CryptoCompatibleMatrixClient> {
+    if (!this.starting) {
+      const task = this.prepare(allowUninitialized);
+      this.starting = task;
+      void task.catch(() => {
+        if (this.starting === task) this.starting = undefined;
+      });
+    }
     return this.starting;
   }
 
-  private async prepare(): Promise<CryptoCompatibleMatrixClient> {
+  private async prepare(
+    allowUninitialized: boolean,
+  ): Promise<CryptoCompatibleMatrixClient> {
     try {
       const credential = await this.device.credential();
       const cryptoPath = path.join(this.device.directory, 'crypto');
-      if (!this.device.isNew) {
-        for (const file of ['bot-sdk.sqlite', 'matrix-sdk-crypto.sqlite3']) {
-          const info = await lstat(path.join(cryptoPath, file));
-          if (!info.isFile() || info.size === 0) throw new Error();
-        }
-      }
+      const files = await Promise.all(
+        ['bot-sdk.sqlite', 'matrix-sdk-crypto.sqlite3'].map(async (file) => {
+          try {
+            return await lstat(path.join(cryptoPath, file));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+              return undefined;
+            throw error;
+          }
+        }),
+      );
+      const uninitialized = files.every((file) => file === undefined);
+      if (
+        uninitialized
+          ? !allowUninitialized
+          : files.some((file) => !file?.isFile() || file.size === 0)
+      )
+        throw new Error();
       const cryptoStore = new RustSdkCryptoStorageProvider(cryptoPath);
       const storedDevice = await cryptoStore.getDeviceId();
       if (
-        (!this.device.isNew && storedDevice !== credential.deviceId) ||
+        (!uninitialized && storedDevice !== credential.deviceId) ||
         (storedDevice && storedDevice !== credential.deviceId)
       )
         throw new Error();
@@ -62,6 +82,22 @@ export class AppserviceCryptoClient {
         storage,
         cryptoStore,
       );
+      if (uninitialized) {
+        const deviceKeys = await client.getUserDevices([credential.userId]);
+        const failures = deviceKeys?.failures;
+        const userDevices = deviceKeys?.device_keys?.[credential.userId];
+        if (
+          !failures ||
+          typeof failures !== 'object' ||
+          Array.isArray(failures) ||
+          Object.keys(failures).length ||
+          !userDevices ||
+          typeof userDevices !== 'object' ||
+          Array.isArray(userDevices) ||
+          userDevices[credential.deviceId]
+        )
+          throw new Error();
+      }
       if (!client.crypto) throw new Error();
       await client.crypto.prepare(await client.getJoinedRooms());
       if (client.crypto.clientDeviceId !== credential.deviceId)

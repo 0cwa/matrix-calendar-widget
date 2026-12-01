@@ -77,6 +77,20 @@ describe('AppserviceCryptoTransactions', () => {
     expect(store.complete).toHaveBeenCalledTimes(1);
   });
 
+  it('does not use a completed replay as a new-process readiness signal', async () => {
+    completed.add('old');
+    const processor = new AppserviceCryptoTransactions(
+      crypto,
+      user,
+      'DEVICE',
+      store,
+    );
+    await processor.process('old', { events: [] });
+    expect(processor.hasReceivedTransaction()).toBe(false);
+    await processor.process('new', { events: [] });
+    expect(processor.hasReceivedTransaction()).toBe(true);
+  });
+
   it('serializes crypto transactions with outgoing encryption', async () => {
     const processor = new AppserviceCryptoTransactions(
       crypto,

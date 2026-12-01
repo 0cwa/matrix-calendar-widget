@@ -29,11 +29,6 @@ interface DeviceCredential {
 export class AppserviceCryptoDevice {
   readonly directory: string;
   private credentialTask?: Promise<DeviceCredential>;
-  private created = false;
-
-  get isNew(): boolean {
-    return this.created;
-  }
 
   constructor(
     private readonly homeserverUrl: string,
@@ -70,12 +65,20 @@ export class AppserviceCryptoDevice {
     }
   }
 
-  credential(): Promise<DeviceCredential> {
-    this.credentialTask ??= this.loadCredential();
+  credential(allowEnrollment = false): Promise<DeviceCredential> {
+    if (!this.credentialTask) {
+      const task = this.loadCredential(allowEnrollment);
+      this.credentialTask = task;
+      void task.catch(() => {
+        if (this.credentialTask === task) this.credentialTask = undefined;
+      });
+    }
     return this.credentialTask;
   }
 
-  private async loadCredential(): Promise<DeviceCredential> {
+  private async loadCredential(
+    allowEnrollment: boolean,
+  ): Promise<DeviceCredential> {
     try {
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
       const directory = await lstat(this.directory);
@@ -99,7 +102,11 @@ export class AppserviceCryptoDevice {
           await file.close();
         }
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (
+          (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+          !allowEnrollment
+        )
+          throw error;
         // Never replace a missing credential alongside an existing crypto store.
         const existingCrypto = await lstat(
           path.join(this.directory, 'crypto'),
@@ -118,7 +125,6 @@ export class AppserviceCryptoDevice {
         } finally {
           await file.close();
         }
-        this.created = true;
       }
       const cryptoDirectory = await lstat(path.join(this.directory, 'crypto'));
       if (

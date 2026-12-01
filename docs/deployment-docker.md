@@ -392,17 +392,26 @@ distinct `hs_token`, enable `ENABLE_CRYPTO`, and keep the normal reminder gates
 independent. The registered service user must already exist; the gateway checks
 that its device token resolves to the exact user and device before using it.
 After each server start, encrypted delivery remains unavailable until the
-gateway has processed a homeserver transaction; verify ingress by producing a
-harmless room event while delivery is disabled. A failed transaction blocks
-encrypted delivery until that transaction is successfully retried. Requests
+gateway has processed a new homeserver transaction; an already completed retry
+does not count. A new transaction proves ingress is reachable, not that a
+backlog has drained. Before enabling delivery, coordinate with the homeserver
+operator to confirm pending appservice transactions have drained. A failed or
+rejected transaction blocks encrypted delivery until that transaction is
+successfully retried. If more than 128 distinct rejected transactions cannot
+be tracked, delivery remains blocked until restart; confirm the homeserver
+backlog is drained before re-enabling it. The sender refreshes the current
+device list and uses a new outbound room key for each message. Requests
 are limited to 2 MiB; configure the homeserver and proxy accordingly.
 
 Persist the entire appservice crypto directory beneath `STORAGE_FILE_DATA_PATH`
 and `CRYPTO_DATA_PATH`. It includes a device access token and private keys; transaction state is in the
 reminder database. Restrict access and include both in encrypted backups. Stop the
 server before taking or restoring a consistent copy of the directory and database. Missing or mismatched device
-state fails closed; do not recreate the store under an existing device. A device
-reset changes the token used for Matrix transaction IDs, so reconcile pending
+state fails closed; do not recreate the store under an existing device. Enrollment
+reserves database state before login. If login may have succeeded but its
+credential was not saved, enrollment remains pending and requires operator
+reconciliation with the homeserver; the server will not repeat the ambiguous
+login. A device reset changes the token used for Matrix transaction IDs, so reconcile pending
 reminders before a reset to avoid duplicate delivery. The backup coordinator's
 small file allowlist is not a complete backup of this directory. Reminder
 schema migration 6 adds the appservice crypto tables; stop older server

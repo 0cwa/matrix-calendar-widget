@@ -18,7 +18,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { PostgresRoomReminderStore } from '../reminder/PostgresRoomReminderStore';
+import { AppserviceCryptoClient } from './AppserviceCryptoClient';
+import { AppserviceCryptoDevice } from './AppserviceCryptoDevice';
 import { AppserviceCryptoRuntime } from './AppserviceCryptoRuntime';
+import type { CryptoCompatibleMatrixClient } from './CryptoCompatibleMatrixClient';
 
 describe('AppserviceCryptoRuntime', () => {
   it('does not log in or create a replacement device when persisted files are missing', async () => {
@@ -30,7 +33,7 @@ describe('AppserviceCryptoRuntime', () => {
     global.fetch = fetchMock;
     try {
       const store = {
-        hasAppserviceCryptoState: jest.fn().mockResolvedValue(true),
+        getAppserviceCryptoDeviceId: jest.fn().mockResolvedValue('DEVICE'),
       } as unknown as PostgresRoomReminderStore;
       const runtime = new AppserviceCryptoRuntime(
         'https://matrix.example.test',
@@ -47,5 +50,144 @@ describe('AppserviceCryptoRuntime', () => {
       global.fetch = originalFetch;
       await rm(directory, { recursive: true, force: true });
     }
+  });
+  it('retries after a transient database error without initiating login', async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), 'appservice-runtime-'),
+    );
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock;
+    const getDevice = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue('DEVICE');
+    try {
+      const store = {
+        getAppserviceCryptoDeviceId: getDevice,
+      } as unknown as PostgresRoomReminderStore;
+      const runtime = new AppserviceCryptoRuntime(
+        'https://matrix.example.test',
+        '@service:example.test',
+        'service-token',
+        directory,
+        store,
+      );
+      await expect(runtime.start()).rejects.toThrow(
+        'Appservice crypto runtime unavailable',
+      );
+      await expect(runtime.start()).rejects.toThrow(
+        'Appservice crypto runtime unavailable',
+      );
+      expect(getDevice).toHaveBeenCalledTimes(2);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  it('resumes pending enrollment after credentials survive a restart', async () => {
+    const credential = {
+      userId: '@service:example.test',
+      deviceId: 'DEVICE',
+      accessToken: 'secret',
+    };
+    jest
+      .spyOn(AppserviceCryptoDevice.prototype, 'hasStoredCredential')
+      .mockResolvedValue(true);
+    jest
+      .spyOn(AppserviceCryptoDevice.prototype, 'credential')
+      .mockResolvedValue(credential);
+    const client = { crypto: {} } as CryptoCompatibleMatrixClient;
+    const start = jest
+      .spyOn(AppserviceCryptoClient.prototype, 'start')
+      .mockResolvedValue(client);
+    const activate = jest.fn().mockResolvedValue(undefined);
+    const store = {
+      getAppserviceCryptoDeviceId: jest.fn().mockResolvedValue(''),
+      activateAppserviceCryptoDevice: activate,
+      createAppserviceCryptoTransactionStore: jest.fn().mockResolvedValue({}),
+    } as unknown as PostgresRoomReminderStore;
+    try {
+      const runtime = new AppserviceCryptoRuntime(
+        'https://matrix.example.test',
+        credential.userId,
+        'service-token',
+        '/unused',
+        store,
+      );
+      await expect(runtime.start()).resolves.toMatchObject({ client });
+      expect(start).toHaveBeenCalledWith(true);
+      expect(activate).toHaveBeenCalledWith(expect.any(String), 'DEVICE');
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('does not repeat an ambiguous login after enrollment was reserved', async () => {
+    const hasCredential = jest
+      .spyOn(AppserviceCryptoDevice.prototype, 'hasStoredCredential')
+      .mockResolvedValue(false);
+    const login = jest
+      .spyOn(AppserviceCryptoDevice.prototype, 'credential')
+      .mockRejectedValue(new Error('connection lost'));
+    const reserve = jest.fn().mockResolvedValue(undefined);
+    const store = {
+      getAppserviceCryptoDeviceId: jest
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValue(''),
+      reserveAppserviceCryptoDevice: reserve,
+    } as unknown as PostgresRoomReminderStore;
+    try {
+      const runtime = new AppserviceCryptoRuntime(
+        'https://matrix.example.test',
+        '@service:example.test',
+        'service-token',
+        '/unused',
+        store,
+      );
+      await expect(runtime.start()).rejects.toThrow();
+      await expect(runtime.start()).rejects.toThrow();
+      expect(reserve).toHaveBeenCalledTimes(1);
+      expect(login).toHaveBeenCalledTimes(1);
+      expect(hasCredential).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+  it('blocks sends until every rejected ingress transaction is retried', () => {
+    const runtime = new AppserviceCryptoRuntime(
+      'https://matrix.example.test',
+      '@service:example.test',
+      'service-token',
+      '/unused',
+      {} as PostgresRoomReminderStore,
+    );
+    runtime.beginIngress();
+    expect(runtime.isIngressHealthy()).toBe(false);
+    runtime.endIngress();
+    runtime.rejectIngress('first');
+    runtime.rejectIngress('second');
+    expect(runtime.isIngressHealthy()).toBe(false);
+    runtime.confirmIngress('first');
+    expect(runtime.isIngressHealthy()).toBe(false);
+    runtime.confirmIngress('second');
+    expect(runtime.isIngressHealthy()).toBe(true);
+  });
+
+  it('fails closed if too many distinct ingress rejections prevent tracking', () => {
+    const runtime = new AppserviceCryptoRuntime(
+      'https://matrix.example.test',
+      '@service:example.test',
+      'service-token',
+      '/unused',
+      {} as PostgresRoomReminderStore,
+    );
+    for (let index = 0; index < 129; index++)
+      runtime.rejectIngress(`transaction-${index}`);
+    for (let index = 0; index < 129; index++)
+      runtime.confirmIngress(`transaction-${index}`);
+    expect(runtime.isIngressHealthy()).toBe(false);
   });
 });

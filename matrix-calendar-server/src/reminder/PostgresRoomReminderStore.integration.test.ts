@@ -120,6 +120,9 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
   const roomId = `!reminder-store-${randomUUID()}:example.test`;
   const calendarId = 'room-calendar';
   const cryptoDeviceKey = createHash('sha256').update(roomId).digest('hex');
+  const pendingDeviceKey = createHash('sha256')
+    .update(roomId + '-pending')
+    .digest('hex');
   let sql: ReturnType<typeof postgres>;
   let store: PostgresRoomReminderStore;
   let initialized = false;
@@ -138,6 +141,7 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
         if (initialized) {
           await sql`DELETE FROM matrix_calendar.appservice_crypto_transactions WHERE device_key = ${cryptoDeviceKey}`;
           await sql`DELETE FROM matrix_calendar.appservice_crypto_devices WHERE device_key = ${cryptoDeviceKey}`;
+          await sql`DELETE FROM matrix_calendar.appservice_crypto_devices WHERE device_key = ${pendingDeviceKey}`;
           await sql`
             DELETE FROM matrix_calendar.reminder_deliveries
             WHERE room_id = ${roomId}
@@ -600,6 +604,31 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
     ]);
     expect(choices.filter(Boolean)).toHaveLength(1);
     await store.releaseDeliveryClaim(claim.deliveryKey, claim.claimToken);
+  });
+
+  it('retains pending device enrollment and activates it only once', async () => {
+    expect(
+      await store.getAppserviceCryptoDeviceId(pendingDeviceKey),
+    ).toBeUndefined();
+    await store.reserveAppserviceCryptoDevice(pendingDeviceKey);
+    expect(await store.getAppserviceCryptoDeviceId(pendingDeviceKey)).toBe('');
+    await expect(
+      store.reserveAppserviceCryptoDevice(pendingDeviceKey),
+    ).rejects.toThrow();
+    await store.activateAppserviceCryptoDevice(pendingDeviceKey, 'DEVICE');
+    expect(await store.getAppserviceCryptoDeviceId(pendingDeviceKey)).toBe(
+      'DEVICE',
+    );
+    await expect(
+      store.activateAppserviceCryptoDevice(pendingDeviceKey, 'OTHER'),
+    ).rejects.toThrow();
+    await expect(
+      store.createAppserviceCryptoTransactionStore(
+        pendingDeviceKey,
+        'DEVICE',
+        false,
+      ),
+    ).resolves.toBeDefined();
   });
 
   it('retains old appservice transaction identities and device state across restart', async () => {

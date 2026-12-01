@@ -69,7 +69,10 @@ describe('AppserviceCryptoDevice', () => {
 
   it('persists a verified device and reuses it after restart', async () => {
     const first = make();
-    const [a, b] = await Promise.all([first.credential(), first.credential()]);
+    const [a, b] = await Promise.all([
+      first.credential(true),
+      first.credential(true),
+    ]);
     expect(a).toEqual(b);
     expect(
       matrix.mock.calls.filter(([url]) => String(url).endsWith('/login')),
@@ -82,7 +85,7 @@ describe('AppserviceCryptoDevice', () => {
 
   it('fails closed when the crypto store is missing rather than creating new keys for the device', async () => {
     const first = make();
-    await first.credential();
+    await first.credential(true);
     await rm(path.join(first.directory, 'crypto'), { recursive: true });
     await expect(make().credential()).rejects.toThrow(
       'Appservice crypto device unavailable',
@@ -100,8 +103,24 @@ describe('AppserviceCryptoDevice', () => {
           : { user_id: userId, device_id: 'OTHER' },
       ),
     );
-    await expect(make().credential()).rejects.toThrow(
+    await expect(make().credential(true)).rejects.toThrow(
       'Appservice crypto device unavailable',
     );
+  });
+  it('retries a transient verification failure without another login', async () => {
+    await make().credential(true);
+    const recovered = make();
+    matrix.mockRejectedValueOnce(new Error('network unavailable'));
+    await expect(recovered.credential()).rejects.toThrow(
+      'Appservice crypto device unavailable',
+    );
+    await expect(recovered.credential()).resolves.toEqual({
+      userId,
+      deviceId: 'DEVICE',
+      accessToken: 'device-secret',
+    });
+    expect(
+      matrix.mock.calls.filter(([url]) => String(url).endsWith('/login')),
+    ).toHaveLength(1);
   });
 });

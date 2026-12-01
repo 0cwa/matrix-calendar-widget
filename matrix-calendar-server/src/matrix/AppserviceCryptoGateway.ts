@@ -20,6 +20,8 @@ import { AppserviceCryptoRuntime } from './AppserviceCryptoRuntime';
 
 /** Ingress is mounted before general request logging and body parsing. */
 export class AppserviceCryptoGateway {
+  private tail: Promise<void> = Promise.resolve();
+  private pending = 0;
   private readonly parser = raw({ type: 'application/json', limit: '2mb' });
   constructor(
     private readonly token: string,
@@ -49,22 +51,58 @@ export class AppserviceCryptoGateway {
       res.status(401).end();
       return;
     }
-    this.parser(req, res, (error: unknown) => {
-      if (error || !Buffer.isBuffer(req.body)) {
-        void this.rejectMalformed(match[1], res);
-        return;
-      }
-      let body: unknown;
-      try {
-        body = JSON.parse(req.body.toString('utf8'));
-      } catch {
-        void this.rejectMalformed(match[1], res);
-        return;
-      }
-      void this.process(match[1], body, res);
+    const id = match[1];
+    if (this.pending >= 32) {
+      this.runtime.rejectIngress(id);
+      res
+        .status(503)
+        .json({ errcode: 'M_UNKNOWN', error: 'Transaction unavailable' });
+      return;
+    }
+    this.pending++;
+    this.runtime.beginIngress();
+    const body = new Promise<{ valid: boolean; value?: unknown }>((resolve) => {
+      this.parser(req, res, (error: unknown) => {
+        if (error || !Buffer.isBuffer(req.body)) {
+          resolve({ valid: false });
+          return;
+        }
+        try {
+          resolve({
+            valid: true,
+            value: JSON.parse(req.body.toString('utf8')),
+          });
+        } catch {
+          resolve({ valid: false });
+        }
+      });
     });
+    const job = this.tail.then(async () => {
+      const parsed = await body;
+      return parsed.valid
+        ? this.process(id, parsed.value, res)
+        : this.rejectMalformed(id, res);
+    });
+    this.tail = job.then(
+      () => undefined,
+      () => undefined,
+    );
+    void job.then(
+      () => {
+        this.pending--;
+        this.runtime.endIngress();
+        return undefined;
+      },
+      () => {
+        this.pending--;
+        this.runtime.endIngress();
+        return undefined;
+      },
+    );
   }
+
   private async rejectMalformed(id: string, res: Response): Promise<void> {
+    this.runtime.rejectIngress(id);
     try {
       const { transactions } = await this.runtime.start();
       await transactions.process(id, undefined);
@@ -84,8 +122,10 @@ export class AppserviceCryptoGateway {
     try {
       const { transactions } = await this.runtime.start();
       await transactions.process(id, body);
+      this.runtime.confirmIngress(id);
       res.status(200).json({});
     } catch {
+      this.runtime.rejectIngress(id);
       res
         .status(503)
         .json({ errcode: 'M_UNKNOWN', error: 'Transaction unavailable' });

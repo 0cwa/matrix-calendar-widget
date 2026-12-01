@@ -159,7 +159,11 @@ export class MatrixReminderTransportBase
       if (this.options.mode === 'bot-account') {
         client = this.options.matrixClient;
       } else {
-        if (!this.options.appserviceCrypto) return false;
+        if (
+          !this.options.appserviceCrypto ||
+          !this.options.appserviceCrypto.isIngressHealthy()
+        )
+          return false;
         const ready = await resolveWithAbort(
           this.options.appserviceCrypto.start(),
           signal,
@@ -388,7 +392,27 @@ export class MatrixReminderTransportBase
           const members = await this.getJoinedRoomMembers(roomId, signal);
           content = await resolveWithAbort(
             transactions.runExclusive(async () => {
+              if (!cryptoRuntime.isIngressHealthy()) throw new Error();
               await transactions.refreshDeviceLists([...members]);
+              const roomCrypto = await client.cryptoStore.getRoom(roomId);
+              if (
+                !roomCrypto ||
+                roomCrypto.algorithm !== 'm.megolm.v1.aes-sha2' ||
+                [
+                  roomCrypto.rotation_period_ms,
+                  roomCrypto.rotation_period_msgs,
+                ].some(
+                  (value) =>
+                    value !== undefined &&
+                    (!Number.isSafeInteger(value) || value <= 0),
+                )
+              )
+                throw new Error();
+              // One message per session prevents a departed device from using an earlier room key.
+              await client.cryptoStore.storeRoom(roomId, {
+                ...roomCrypto,
+                rotation_period_msgs: 1,
+              });
               if (!client.crypto) throw new Error();
               return client.crypto.encryptRoomEvent(roomId, eventType, content);
             }),
@@ -414,6 +438,13 @@ export class MatrixReminderTransportBase
       eventType = 'm.room.encrypted';
     }
     throwIfAborted(signal);
+    if (
+      sendAsDevice &&
+      this.options.mode === 'appservice' &&
+      !this.options.appserviceCrypto?.isIngressHealthy()
+    ) {
+      throw new MatrixReminderTransportError('authorization-denied');
+    }
     if (!reserveEventType || !(await reserveEventType(eventType, signal))) {
       throw new ReminderEventTypeReservationDenied();
     }
@@ -422,6 +453,13 @@ export class MatrixReminderTransportBase
       `/rooms/${encodeURIComponent(roomId)}/send/${eventType}/${encodeURIComponent(transactionId)}`,
     );
     if (!sendAsDevice) this.addPrincipalQuery(url, identity);
+    if (
+      sendAsDevice &&
+      this.options.mode === 'appservice' &&
+      !this.options.appserviceCrypto?.isIngressHealthy()
+    ) {
+      throw new MatrixReminderTransportError('authorization-denied');
+    }
     const requestSignal = createRequestSignal(signal);
     let response: Response;
     try {

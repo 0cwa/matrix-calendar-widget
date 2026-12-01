@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { AppserviceCryptoClient } from './AppserviceCryptoClient';
 import type { AppserviceCryptoDevice } from './AppserviceCryptoDevice';
+import { CryptoCompatibleMatrixClient } from './CryptoCompatibleMatrixClient';
 
 describe('AppserviceCryptoClient', () => {
   it('refuses a missing or empty crypto database for an existing device', async () => {
@@ -48,6 +49,49 @@ describe('AppserviceCryptoClient', () => {
         ).start(),
       ).rejects.toThrow('Appservice crypto client unavailable');
     } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  it('retries a transient start and refuses to replace keys already on the server', async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), 'appservice-client-'),
+    );
+    const query = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getUserDevices')
+      .mockResolvedValue({
+        failures: {},
+        device_keys: {
+          '@service:example.test': {
+            DEVICE: {
+              device_id: 'DEVICE',
+              keys: { 'curve25519:DEVICE': 'existing' },
+            },
+          },
+        },
+      } as never);
+    try {
+      await mkdir(path.join(directory, 'crypto'));
+      const device = {
+        directory,
+        credential: async () => ({
+          userId: '@service:example.test',
+          deviceId: 'DEVICE',
+          accessToken: 'secret',
+        }),
+      } as unknown as AppserviceCryptoDevice;
+      const client = new AppserviceCryptoClient(
+        device,
+        'https://matrix.example.test',
+      );
+      await expect(client.start(false)).rejects.toThrow(
+        'Appservice crypto client unavailable',
+      );
+      await expect(client.start(true)).rejects.toThrow(
+        'Appservice crypto client unavailable',
+      );
+      expect(query).toHaveBeenCalledTimes(1);
+    } finally {
+      query.mockRestore();
       await rm(directory, { recursive: true, force: true });
     }
   });

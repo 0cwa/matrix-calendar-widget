@@ -23,6 +23,35 @@ import { CryptoCompatibleMatrixClient } from './CryptoCompatibleMatrixClient';
 
 export class AppserviceCryptoRuntime {
   private readonly device: AppserviceCryptoDevice;
+  private readonly rejectedIngress = new Set<string>();
+  private ingressOverflow = false;
+  private pendingIngress = 0;
+
+  beginIngress(): void {
+    this.pendingIngress++;
+  }
+  endIngress(): void {
+    this.pendingIngress--;
+  }
+
+  rejectIngress(id: string): void {
+    if (this.rejectedIngress.size >= 128 && !this.rejectedIngress.has(id))
+      this.ingressOverflow = true;
+    else this.rejectedIngress.add(id);
+  }
+
+  confirmIngress(id: string): void {
+    this.rejectedIngress.delete(id);
+  }
+
+  isIngressHealthy(): boolean {
+    return (
+      !this.ingressOverflow &&
+      this.pendingIngress === 0 &&
+      this.rejectedIngress.size === 0
+    );
+  }
+
   private readonly client: AppserviceCryptoClient;
   private starting?: Promise<{
     client: CryptoCompatibleMatrixClient;
@@ -48,7 +77,13 @@ export class AppserviceCryptoRuntime {
     client: CryptoCompatibleMatrixClient;
     transactions: AppserviceCryptoTransactions;
   }> {
-    this.starting ??= this.prepare();
+    if (!this.starting) {
+      const task = this.prepare();
+      this.starting = task;
+      void task.catch(() => {
+        if (this.starting === task) this.starting = undefined;
+      });
+    }
     return this.starting;
   }
 
@@ -58,17 +93,33 @@ export class AppserviceCryptoRuntime {
   }> {
     try {
       const deviceKey = path.basename(this.device.directory);
-      const databaseHasState =
-        await this.reminderStore.hasAppserviceCryptoState(deviceKey);
+      const storedDeviceId =
+        await this.reminderStore.getAppserviceCryptoDeviceId(deviceKey);
       const hasCredential = await this.device.hasStoredCredential();
-      if (databaseHasState !== hasCredential) throw new Error();
-      const client = await this.client.start();
-      const credential = await this.device.credential();
+      let allowEnrollment = false;
+      if (storedDeviceId === undefined) {
+        if (hasCredential) throw new Error();
+        await this.reminderStore.reserveAppserviceCryptoDevice(deviceKey);
+        allowEnrollment = true;
+      } else if (!hasCredential) {
+        // The remote login may have succeeded before a crash; never repeat it blindly.
+        throw new Error();
+      }
+      const credential = await this.device.credential(allowEnrollment);
+      if (storedDeviceId && storedDeviceId !== credential.deviceId)
+        throw new Error();
+      const pending = storedDeviceId === undefined || storedDeviceId === '';
+      const client = await this.client.start(pending);
+      if (pending)
+        await this.reminderStore.activateAppserviceCryptoDevice(
+          deviceKey,
+          credential.deviceId,
+        );
       const store =
         await this.reminderStore.createAppserviceCryptoTransactionStore(
           deviceKey,
           credential.deviceId,
-          this.device.isNew,
+          false,
         );
       if (!client.crypto) throw new Error();
       return {

@@ -30,6 +30,7 @@ import { request as httpRequest, IncomingHttpHeaders } from 'http';
 import fetch from 'jest-fetch-mock';
 import { AddressInfo } from 'net';
 import { IAppConfiguration } from '../IAppConfiguration';
+import { ModuleProviderToken } from '../ModuleProviderToken';
 import { MatrixAuthGuard } from '../guard/MatrixAuthGuard';
 import {
   MatrixAuthMiddleware,
@@ -124,6 +125,44 @@ class CalendarGatewayHttpProbeController {
   ],
 })
 class CalendarGatewayHttpProbeModule {}
+
+const appserviceTransactionProcess = jest.fn(async () => undefined);
+const appserviceRuntime = {
+  start: async () => ({
+    transactions: { process: appserviceTransactionProcess },
+  }),
+  beginIngress: jest.fn(),
+  endIngress: jest.fn(),
+  rejectIngress: jest.fn(),
+  confirmIngress: jest.fn(),
+};
+@Module({
+  providers: [
+    {
+      provide: ConfigService,
+      useValue: {
+        getOrThrow: () => ({
+          ...appConfiguration,
+          application_service_crypto_hs_token: 'homeserver-test-token',
+        }),
+      },
+    },
+    { provide: TestMatrixAuthMiddleware, useValue: testAuthMiddleware },
+    {
+      provide: PrivateCalendarClientCallbackGateway,
+      useValue: { use: privateCallbackGatewayUse },
+    },
+    {
+      provide: PrivateCalendarClientDavGateway,
+      useValue: { use: privateDavGatewayUse },
+    },
+    {
+      provide: ModuleProviderToken.APPSERVICE_CRYPTO_RUNTIME,
+      useValue: appserviceRuntime,
+    },
+  ],
+})
+class AppserviceCryptoHttpProbeModule {}
 
 type HttpResult = {
   statusCode: number | undefined;
@@ -296,6 +335,38 @@ describe('calendar gateway HTTP middleware setup', () => {
     expect(
       Buffer.isBuffer(privateCallbackGatewayUse.mock.calls[0][0].body),
     ).toBe(true);
+  });
+
+  it('mounts appservice crypto ingress before the general parser and Matrix authentication', async () => {
+    await app.close();
+    const application = await createCalendarGatewayHttpApplication(
+      AppserviceCryptoHttpProbeModule,
+      TestMatrixAuthMiddleware,
+    );
+    app = application.app;
+    app.useLogger(false);
+    await app.listen(0, '127.0.0.1');
+    baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+    appserviceTransactionProcess.mockClear();
+    const body = JSON.stringify({
+      events: [],
+      padding: 'x'.repeat(110 * 1024),
+    });
+    const result = await send(
+      'PUT',
+      '/_matrix/app/v1/transactions/123',
+      {
+        Authorization: 'Bearer homeserver-test-token',
+        'Content-Type': 'application/json',
+      },
+      body,
+    );
+    expect(result.statusCode).toBe(200);
+    expect(appserviceTransactionProcess).toHaveBeenCalledWith(
+      '123',
+      JSON.parse(body),
+    );
+    expect(authMiddlewareUse).not.toHaveBeenCalled();
   });
 
   it('keeps CORS headers on the existing request-body limit response', async () => {

@@ -269,12 +269,32 @@ export class PostgresRoomReminderStore implements RoomReminderStore {
 
   constructor(private readonly sql: Sql) {}
 
-  async hasAppserviceCryptoState(deviceKey: string): Promise<boolean> {
+  async getAppserviceCryptoDeviceId(
+    deviceKey: string,
+  ): Promise<string | undefined> {
     if (!/^[a-f0-9]{64}$/u.test(deviceKey))
       throw new Error('Invalid crypto device');
     const rows = await this
-      .sql`SELECT 1 FROM matrix_calendar.appservice_crypto_devices WHERE device_key = ${deviceKey}`;
-    return rows.length === 1;
+      .sql`SELECT device_id FROM matrix_calendar.appservice_crypto_devices WHERE device_key = ${deviceKey}`;
+    return rows.length === 0 ? undefined : (rows[0].device_id as string);
+  }
+
+  async reserveAppserviceCryptoDevice(deviceKey: string): Promise<void> {
+    const rows = await this
+      .sql`INSERT INTO matrix_calendar.appservice_crypto_devices (device_key, device_id) VALUES (${deviceKey}, '') ON CONFLICT DO NOTHING RETURNING device_key`;
+    if (rows.length !== 1)
+      throw new Error('Appservice crypto enrollment unavailable');
+  }
+
+  async activateAppserviceCryptoDevice(
+    deviceKey: string,
+    deviceId: string,
+  ): Promise<void> {
+    if (!deviceId) throw new Error('Invalid crypto device');
+    const rows = await this
+      .sql`UPDATE matrix_calendar.appservice_crypto_devices SET device_id = ${deviceId} WHERE device_key = ${deviceKey} AND device_id = '' RETURNING device_key`;
+    if (rows.length !== 1)
+      throw new Error('Appservice crypto enrollment unavailable');
   }
 
   async createAppserviceCryptoTransactionStore(

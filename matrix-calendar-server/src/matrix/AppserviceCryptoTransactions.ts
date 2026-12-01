@@ -98,7 +98,6 @@ export class AppserviceCryptoTransactions {
         );
         if (await this.store.isComplete(id)) {
           this.blockedTransaction = undefined;
-          this.receivedTransaction = true;
           return;
         }
         const previous = await this.store.loadKeyState();

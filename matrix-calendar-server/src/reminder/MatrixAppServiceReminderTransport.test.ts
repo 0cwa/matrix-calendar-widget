@@ -511,10 +511,17 @@ describe('MatrixAppServiceReminderTransport', () => {
       ciphertext: 'ciphertext',
     });
     const refreshDeviceLists = jest.fn().mockResolvedValue(undefined);
+    const storeRoom = jest.fn().mockResolvedValue(undefined);
+    const isIngressHealthy = jest.fn().mockReturnValue(true);
     const appserviceCrypto = {
+      isIngressHealthy,
       start: async () => ({
         client: {
           accessToken: 'device-token',
+          cryptoStore: {
+            getRoom: async () => ({ algorithm: 'm.megolm.v1.aes-sha2' }),
+            storeRoom,
+          },
           getUserId: async () => senderUserId,
           crypto: {
             isRoomEncrypted: async () => true,
@@ -573,6 +580,10 @@ describe('MatrixAppServiceReminderTransport', () => {
       ),
     ).resolves.toBe('sent');
     expect(refreshDeviceLists).toHaveBeenCalledWith([senderUserId]);
+    expect(storeRoom).toHaveBeenCalledWith(roomId, {
+      algorithm: 'm.megolm.v1.aes-sha2',
+      rotation_period_msgs: 1,
+    });
     const [url, init] = fetchMock.mock.calls[6];
     expect(new URL(String(url)).searchParams.has('user_id')).toBe(false);
     expect(new Headers(init?.headers).get('Authorization')).toBe(
@@ -580,6 +591,33 @@ describe('MatrixAppServiceReminderTransport', () => {
     );
     expect(String(url)).toContain(`/send/m.room.encrypted/${transactionId}`);
     expect(JSON.stringify(init?.body)).not.toContain('Reminder');
+    refreshDeviceLists.mockImplementationOnce(async () => {
+      isIngressHealthy.mockReturnValue(false);
+    });
+    const interruptedFetch = makeFetch();
+    const interrupted = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      interruptedFetch,
+    );
+    await expect(
+      interrupted.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toMatchObject({ code: 'authorization-denied' });
+    expect(interruptedFetch).toHaveBeenCalledTimes(6);
+    isIngressHealthy.mockReturnValue(true);
     encrypt.mockRejectedValueOnce(new Error('private error'));
     const failedFetch = makeFetch();
     const failed = new MatrixAppServiceReminderTransport(
