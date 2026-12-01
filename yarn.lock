@@ -6697,10 +6697,10 @@ i18next-http-backend@^3.0.6:
   dependencies:
     cross-fetch "4.1.0"
 
-i18next-http-middleware@^3.11.0:
-  version "3.11.0"
-  resolved "https://registry.yarnpkg.com/i18next-http-middleware/-/i18next-http-middleware-3.11.0.tgz#3c7381a68d8cd9852e85585797728e47a8f4d0d8"
-  integrity sha512-qsebtb2ZksvmQbeU5ssPaXdLIrhzJdOVAgNaUUHEZpLrOCHP1FRypTpI+KiBuuCUTbriDV71+BW4JOhiAQlKEA==
+i18next-http-middleware@^3.11.1:
+  version "3.11.1"
+  resolved "https://registry.yarnpkg.com/i18next-http-middleware/-/i18next-http-middleware-3.11.1.tgz#e0123599d317174e6dfdae797ad88cbf52ba97ff"
+  integrity sha512-0TejrMsgkXbJt3bCTDFMUutqRjjwdtBKnViwPREUlVhNVx7AuLRtuv9iClvQ0TDpIftm733cmrYr9ha+2CoadA==
 
 i18next-resources-for-ts@^2.0.2:
   version "2.1.2"
