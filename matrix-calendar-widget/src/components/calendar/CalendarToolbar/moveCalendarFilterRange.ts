@@ -26,11 +26,11 @@ export const moveCalendarFilterRange = (
   view: CalendarSurfaceView,
   direction: Direction,
 ): { startDate: string; endDate: string } => {
-  let diff: DurationLike = {};
   const days = Math.ceil(
     DateTime.fromISO(endDate).diff(DateTime.fromISO(startDate), 'day').days,
   );
 
+  let diff: DurationLike;
   if (view === 'day') {
     diff = { days: 1 };
   } else if (view === 'workWeek' || view === 'week') {

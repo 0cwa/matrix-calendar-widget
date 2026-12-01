@@ -125,10 +125,6 @@ export class MeetingClient {
       configMemberEvents.map((se) => se.state_key),
     );
     const powerLevelUsers: { [userId: string]: number } = {};
-    let participantMemberEvents: DeepReadonly<
-      IStateEvent<IElementMembershipEventContent>
-    >[] = [];
-
     const configStateMapRoomPowerLevelsEvents = configStateMap.get(
       StateEventName.M_ROOM_POWER_LEVELS_EVENT,
     );
@@ -156,7 +152,7 @@ export class MeetingClient {
     const participantPowerLevelMap = new Map(
       meetingParticipants.map((p) => [p.user_id, p.power_level]),
     );
-    participantMemberEvents = invites
+    const participantMemberEvents = invites
       .filter((user) => !configMemberSet.has(user))
       .map((user) => {
         const content: IElementMembershipEventContent = {
@@ -460,11 +456,11 @@ export class MeetingClient {
     const joinedRoomIds = Object.keys(roomsSection.join || {});
     const invitedRoomIds = Object.keys(roomsSection.invite || {});
 
-    let result: IRoom[] = [];
-    result = result.concat(
-      this.createRoomList('join', roomsSection.join || [], joinedRoomIds),
-    );
-    result = result.concat(
+    const result = this.createRoomList(
+      'join',
+      roomsSection.join || [],
+      joinedRoomIds,
+    ).concat(
       this.createRoomList('invite', roomsSection.invite || [], invitedRoomIds),
     );
     return result;
@@ -473,12 +469,10 @@ export class MeetingClient {
   public createRoomList(joinType: string, rooms: any, room_ids: string[]) {
     const result: IRoom[] = [];
     for (const room_id of room_ids) {
-      let events = [];
-      if (joinType === 'invite') {
-        events = rooms[room_id].invite_state?.events || [];
-      } else {
-        events = rooms[room_id].state?.events || [];
-      }
+      const events =
+        joinType === 'invite'
+          ? rooms[room_id].invite_state?.events || []
+          : rooms[room_id].state?.events || [];
       if (events.length) {
         const room: IRoom = new Room(room_id, events);
         result.push(room);

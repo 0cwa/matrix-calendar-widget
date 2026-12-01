@@ -1399,7 +1399,7 @@ describeContract(
               : '';
             const username = encoded.split(':', 1)[0];
             const bodyText = await response.clone().text();
-            let bodyStatus = 'non-json';
+            let bodyStatus: string;
             try {
               const parsed = JSON.parse(bodyText) as Record<string, unknown>;
               bodyStatus =

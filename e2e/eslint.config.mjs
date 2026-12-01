@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import { fixupPluginRules } from '@eslint/compat';
 import js from '@eslint/js';
 import notice from 'eslint-plugin-notice';
 import playwright from 'eslint-plugin-playwright';
@@ -34,7 +35,7 @@ export default ts.config(
   playwright.configs['flat/recommended'],
   {
     plugins: {
-      notice,
+      notice: fixupPluginRules(notice),
     },
     rules: {
       'notice/notice': [
@@ -65,5 +66,11 @@ export default ts.config(
       ],
       'object-shorthand': 'error',
     },
+  },
+  {
+    // Acceptance failures expose only the sanitized report.
+    basePath: __dirname,
+    files: ['src/elementReminderAcceptanceJourney.ts'],
+    rules: { 'preserve-caught-error': 'off' },
   },
 );

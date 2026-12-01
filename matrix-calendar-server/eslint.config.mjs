@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import { fixupPluginRules } from '@eslint/compat';
 import js from '@eslint/js';
 import notice from 'eslint-plugin-notice';
 import pluginPromise from 'eslint-plugin-promise';
@@ -35,7 +36,7 @@ export default ts.config(
   pluginPromise.configs['flat/recommended'],
   {
     plugins: {
-      notice,
+      notice: fixupPluginRules(notice),
     },
     rules: {
       'notice/notice': [
@@ -68,5 +69,23 @@ export default ts.config(
       '@typescript-eslint/ban-ts-comment': 'off',
       'object-shorthand': 'error',
     },
+  },
+  {
+    // Keep decoded OpenID proofs and private DAV error details out of causes.
+    basePath: __dirname,
+    files: [
+      'src/middleware/MatrixAuthMiddleware.ts',
+      'test/integration/PrivateCalendarClientRadicaleContract.test.ts',
+    ],
+    rules: { 'preserve-caught-error': 'off' },
+  },
+  {
+    // Preserve the existing authorization and private DAV code in this upgrade.
+    basePath: __dirname,
+    files: [
+      'src/service/private-client/PrivateCalendarClientPolicy.ts',
+      'src/service/public-feed/RadicalePublicFeedClient.ts',
+    ],
+    rules: { 'no-useless-assignment': 'off' },
   },
 );
