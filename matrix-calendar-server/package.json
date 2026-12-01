@@ -80,11 +80,11 @@
     "@nestjs/cli": "10.4.9",
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
-    "@types/lodash": "^4.17.27",
+    "@types/lodash": "^4.17.28",
     "@types/luxon": "3.2.2",
     "@types/mime-types": "^3.0.1",
     "@types/mustache": "^4.2.6",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/uuid": "^9.0.8",
     "copyfiles": "^2.4.1",
     "depcheck": "^1.4.7",
@@ -97,7 +97,7 @@
     "jest-fetch-mock": "3.0.3",
     "ts-jest": "29.4.15",
     "ts-mockito": "2.6.1",
-    "typescript-eslint": "^8.73.0"
+    "typescript-eslint": "^8.74.0"
   },
   "files": [
     "test/*",

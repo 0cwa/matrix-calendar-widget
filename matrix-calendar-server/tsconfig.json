@@ -4,7 +4,9 @@
     // Keep the server's existing Node-only checks and emitted build behavior.
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
-    "module": "commonjs",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node", "jest"],
     "lib": ["esnext"],
     "sourceMap": true,
     "outDir": "./lib",
