@@ -22,7 +22,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@eslint/js": "^9.39.4",
+    "@eslint/js": "^10.0.1",
     "@jest/globals": "^30.5.2",
     "@types/node": "^26.6.11",
     "eslint": "^9.39.4",
