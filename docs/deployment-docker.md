@@ -352,8 +352,8 @@ application-service identity. On Synapse, install a registration through its
 supported `app_service_config_files` setting. This example has a deliberately
 narrow exclusive namespace and no event-delivery URL: the Matrix
 application-service spec allows `url: null` when no traffic needs to be sent
-to the service, and this gateway does not implement an application-service
-transaction endpoint. See the [Matrix registration specification](https://spec.matrix.org/latest/application-service-api/#registration)
+to the service. Encrypted appservice reminders require the transaction ingress
+described below. See the [Matrix registration specification](https://spec.matrix.org/latest/application-service-api/#registration)
 and [Synapse registration instructions](https://element-hq.github.io/synapse/latest/application_services.html).
 
 ```yaml
@@ -379,6 +379,35 @@ access token; do not substitute either application-service token for it.
 Apply the registration through the homeserver operator's supported process
 and restart or reload the isolated acceptance homeserver before testing it.
 Do not hand-edit managed homeserver configuration.
+
+For encrypted reminders in appservice mode, the homeserver must deliver crypto
+transactions to the gateway. Use a private, authenticated route from Synapse to
+the gateway and set the registration `url` to that gateway origin. Enable
+`org.matrix.msc3202: true` and `de.sorunome.msc2409.push_ephemeral: true` in
+the registration, and set Synapse's `experimental_features` options
+`msc3202_transaction_extensions` and `msc2409_to_device_messages_enabled` to
+`true`. Configure Synapse to send the `hs_token` in the Authorization header,
+not a URL query. Set `MATRIX_APPLICATION_SERVICE_CRYPTO_HS_TOKEN` to the same
+distinct `hs_token`, enable `ENABLE_CRYPTO`, and keep the normal reminder gates
+independent. The registered service user must already exist; the gateway checks
+that its device token resolves to the exact user and device before using it.
+After each server start, encrypted delivery remains unavailable until the
+gateway has processed a homeserver transaction; verify ingress by producing a
+harmless room event while delivery is disabled. A failed transaction blocks
+encrypted delivery until that transaction is successfully retried. Requests
+are limited to 2 MiB; configure the homeserver and proxy accordingly.
+
+Persist the entire appservice crypto directory beneath `STORAGE_FILE_DATA_PATH`
+and `CRYPTO_DATA_PATH`. It includes a device access token and private keys; transaction state is in the
+reminder database. Restrict access and include both in encrypted backups. Stop the
+server before taking or restoring a consistent copy of the directory and database. Missing or mismatched device
+state fails closed; do not recreate the store under an existing device. A device
+reset changes the token used for Matrix transaction IDs, so reconcile pending
+reminders before a reset to avoid duplicate delivery. The backup coordinator's
+small file allowlist is not a complete backup of this directory. Reminder
+schema migration 6 adds the appservice crypto tables; stop older server
+instances before upgrading. Rollback to a server that only supports schema 5
+requires a planned, consistent database and crypto-directory restore.
 
 For room collections in this mode, use the service user's Radicale home. The
 authorized operator obtains a short-lived OpenID proof for that exact user by

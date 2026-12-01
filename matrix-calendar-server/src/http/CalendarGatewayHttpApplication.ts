@@ -20,10 +20,13 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { raw } from 'express';
 import { IAppConfiguration } from '../IAppConfiguration';
+import { AppserviceCryptoGateway } from '../matrix/AppserviceCryptoGateway';
+import type { AppserviceCryptoRuntime } from '../matrix/AppserviceCryptoRuntime';
 import {
   BoundedFixedWindowSourceRateLimiter,
   CalendarGatewayRateLimitMiddleware,
 } from '../middleware/CalendarGatewayRateLimitMiddleware';
+import { ModuleProviderToken } from '../ModuleProviderToken';
 import { PrivateCalendarClientCallbackGateway } from '../service/private-client/PrivateCalendarClientCallbackGateway';
 import { PrivateCalendarClientDavGateway } from '../service/private-client/PrivateCalendarClientDavGateway';
 import { configureRequestBodyLimits } from './RequestBodyLimits';
@@ -49,14 +52,25 @@ export async function createCalendarGatewayHttpApplication(
   // Install default CORS policy now, before explicit early-response middleware.
   // Nest applies its cors option during app.init(), after app.use registrations.
   app.enableCors();
+  const appConfig = app
+    .get(ConfigService)
+    .getOrThrow<IAppConfiguration>('config');
+  if (appConfig.application_service_crypto_hs_token) {
+    const runtime = app.get<AppserviceCryptoRuntime>(
+      ModuleProviderToken.APPSERVICE_CRYPTO_RUNTIME,
+    );
+    if (!runtime) throw new Error('Appservice crypto runtime unavailable');
+    const gateway = new AppserviceCryptoGateway(
+      appConfig.application_service_crypto_hs_token,
+      runtime,
+    );
+    app.use(gateway.use.bind(gateway));
+  }
   configureRequestBodyLimits(app);
   app.use(
     '/v1/private-calendar-client-callback',
     raw({ type: 'application/octet-stream', limit: '16kb' }),
   );
-  const appConfig = app
-    .get(ConfigService)
-    .getOrThrow<IAppConfiguration>('config');
   const calendarGatewayRateLimiter = new BoundedFixedWindowSourceRateLimiter(
     appConfig.calendar_gateway_rate_limit_requests,
     appConfig.calendar_gateway_rate_limit_window_ms,

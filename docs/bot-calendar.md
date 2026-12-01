@@ -139,8 +139,7 @@ remains the fallback. Calendar-data replies stay plain text, and no reply
 quotes the original command. An encrypted room is served only when encryption
 is configured and the SDK confirms encrypted sending. Unknown encryption state
 or unavailable encryption prevents command replies and calendar-data access.
-Scheduled Matrix reminders are a separate feature. Encrypted delivery requires
-the bot-account principal, enabled crypto, and confirmed SDK encryption readiness.
+Scheduled Matrix reminders are a separate feature. Encrypted delivery requires enabled crypto and confirmed SDK encryption readiness for the selected principal. In appservice mode it also requires the authenticated homeserver transaction ingress described in the deployment guide.
 Unknown encryption state or unavailable crypto prevents delivery. Pause reminder delivery
 while enabling room encryption: a state change after the last check can race a plaintext
 send. The event type is stored before each send so retries cannot switch Matrix
@@ -172,8 +171,8 @@ homeserver may still be processing one of its requests. Before the cutover:
    migration rejects the newer schema. Rollback requires a separately planned,
    consistent database restore; do not mix old and new schedulers or simply
    restart an old image against the migrated store.
-4. Enable room encryption while sends remain blocked. Configure the bot-account
-   principal, enable crypto, retain the bot's crypto store and device identity,
+4. Enable room encryption while sends remain blocked. Configure the selected
+   principal, enable crypto, retain its crypto store and device identity,
    and verify room membership, encrypted-event permissions and SDK readiness.
    Bring up only the upgraded instances, then restore their send path and enable
    reminder delivery. Coordinate any other room senders separately.

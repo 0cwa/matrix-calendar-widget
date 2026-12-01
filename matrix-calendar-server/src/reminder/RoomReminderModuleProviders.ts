@@ -18,6 +18,7 @@ import { FactoryProvider } from '@nestjs/common';
 import { MatrixClient } from 'matrix-bot-sdk';
 import { MatrixOpenIdCalDavCredentialProviderFactory } from '../caldav/MatrixOpenIdCalDavCredentialProviderFactory';
 import { IAppConfiguration } from '../IAppConfiguration';
+import type { AppserviceCryptoRuntime } from '../matrix/AppserviceCryptoRuntime';
 import { ModuleProviderToken } from '../ModuleProviderToken';
 import type { RoomCalendarBindingRegistry } from '../service/IRoomCalendarBindingRegistry';
 import { validateRoomCalendarBindings } from '../service/RoomCalendarBindingResolver';
@@ -55,6 +56,7 @@ export type RoomReminderTransportFactoryOptions =
       homeserverUrl: string;
       applicationServiceToken: string;
       applicationServiceSenderUserId: string;
+      appserviceCrypto?: AppserviceCryptoRuntime;
       principalIdentityProvider: RoomCalendarPrincipalIdentityProvider;
     }>
   | Readonly<{
@@ -85,6 +87,7 @@ export function createRoomReminderMatrixPorts(
       ? new MatrixAppServiceReminderTransport(options, source)
       : new MatrixBotAccountReminderTransport(options, source),
   matrixClient?: MatrixClient,
+  appserviceCrypto?: AppserviceCryptoRuntime | null,
 ): RoomReminderMatrixPorts {
   if (
     appConfig.room_reminder_configuration_enabled !== true &&
@@ -123,6 +126,7 @@ export function createRoomReminderMatrixPorts(
           homeserverUrl: appConfig.homeserver_url,
           applicationServiceToken,
           applicationServiceSenderUserId,
+          ...(appserviceCrypto ? { appserviceCrypto } : {}),
           principalIdentityProvider,
         },
         runtime,
@@ -227,6 +231,7 @@ export function createRoomReminderModuleProviders(): FactoryProvider[] {
         runtime: ConfiguredReminderSchedulerRuntimeSource,
         principalIdentityProvider: RoomCalendarPrincipalIdentityProvider,
         matrixClient: MatrixClient,
+        appserviceCrypto: AppserviceCryptoRuntime | null,
       ) =>
         createRoomReminderMatrixPorts(
           appConfig,
@@ -235,6 +240,7 @@ export function createRoomReminderModuleProviders(): FactoryProvider[] {
           principalIdentityProvider,
           undefined,
           matrixClient,
+          appserviceCrypto,
         ),
       inject: [
         ModuleProviderToken.APP_CONFIGURATION,
@@ -242,6 +248,7 @@ export function createRoomReminderModuleProviders(): FactoryProvider[] {
         ConfiguredReminderSchedulerRuntimeSource,
         ModuleProviderToken.ROOM_CALENDAR_PRINCIPAL_IDENTITY,
         MatrixClient,
+        ModuleProviderToken.APPSERVICE_CRYPTO_RUNTIME,
       ],
     },
     {

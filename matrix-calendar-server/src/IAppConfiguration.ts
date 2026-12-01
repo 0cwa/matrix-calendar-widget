@@ -47,6 +47,7 @@ export interface IAppConfiguration {
   room_reminder_delivery_enabled: boolean;
   application_service_token?: string;
   application_service_user_id?: string;
+  application_service_crypto_hs_token?: string;
   calendar_gateway_rate_limit_requests: number;
   calendar_gateway_rate_limit_window_ms: number;
   calendar_gateway_rate_limit_max_keys: number;

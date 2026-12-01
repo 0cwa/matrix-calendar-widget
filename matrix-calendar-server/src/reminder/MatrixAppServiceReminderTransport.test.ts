@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { AppserviceCryptoRuntime } from '../matrix/AppserviceCryptoRuntime';
 import {
   MatrixAppServiceReminderTransport,
   MatrixReminderTransportError,
@@ -502,6 +503,107 @@ describe('MatrixAppServiceReminderTransport', () => {
       `${basePath}/state/m.room.encryption/`,
       `${basePath}/send/m.room.message/mcal-reminder-${'c'.repeat(64)}`,
     ]);
+  });
+
+  it('encrypts with the appservice device and sends retries under the device token', async () => {
+    const encrypt = jest.fn().mockResolvedValue({
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: 'ciphertext',
+    });
+    const refreshDeviceLists = jest.fn().mockResolvedValue(undefined);
+    const appserviceCrypto = {
+      start: async () => ({
+        client: {
+          accessToken: 'device-token',
+          getUserId: async () => senderUserId,
+          crypto: {
+            isRoomEncrypted: async () => true,
+            encryptRoomEvent: encrypt,
+          },
+        },
+        transactions: {
+          hasReceivedTransaction: () => true,
+          refreshDeviceLists,
+          runExclusive: async (action: () => Promise<unknown>) => action(),
+        },
+      }),
+    } as unknown as AppserviceCryptoRuntime;
+    const json = (value: unknown) =>
+      new Response(JSON.stringify(value), { status: 200 });
+    const makeFetch = () =>
+      createFetchMock()
+        .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }))
+        .mockResolvedValueOnce(json({ joined: { [senderUserId]: {} } }))
+        .mockResolvedValueOnce(
+          json({ users: { [senderUserId]: 100 }, notifications: { room: 0 } }),
+        )
+        .mockResolvedValueOnce(json({ room_version: '10' }))
+        .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }))
+        .mockResolvedValueOnce(json({ joined: { [senderUserId]: {} } }))
+        .mockResolvedValueOnce(json({ event_id: '$sent' }));
+    const fetchMock = makeFetch();
+    const transport = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      fetchMock,
+    );
+    const message = {
+      type: 'm.room.message' as const,
+      content: {
+        msgtype: 'm.text' as const,
+        body: 'Reminder',
+        'm.mentions': { room: true as const },
+      },
+    };
+    const transactionId = `mcal-reminder-${'a'.repeat(64)}`;
+    await expect(
+      transport.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).resolves.toBe('sent');
+    expect(refreshDeviceLists).toHaveBeenCalledWith([senderUserId]);
+    const [url, init] = fetchMock.mock.calls[6];
+    expect(new URL(String(url)).searchParams.has('user_id')).toBe(false);
+    expect(new Headers(init?.headers).get('Authorization')).toBe(
+      'Bearer device-token',
+    );
+    expect(String(url)).toContain(`/send/m.room.encrypted/${transactionId}`);
+    expect(JSON.stringify(init?.body)).not.toContain('Reminder');
+    encrypt.mockRejectedValueOnce(new Error('private error'));
+    const failedFetch = makeFetch();
+    const failed = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      failedFetch,
+    );
+    await expect(
+      failed.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toMatchObject({ code: 'request-failed' });
+    expect(failedFetch).toHaveBeenCalledTimes(6);
   });
 
   it('does not send to encrypted rooms, changed bindings, or a different runtime identity', async () => {

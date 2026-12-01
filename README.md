@@ -35,7 +35,7 @@ The widget is shown with fictional events. Each image shows the same view in bot
 - **Browse and schedule events.** Switch between list, day, work-week, week, and month views. Create timed, all-day, and supported recurring events.
 - **Manage calendars.** Set names, descriptions, and colors, choose which calendars to display, and create or delete supported event calendars.
 - **Set up a room calendar.** The server checks room membership and permissions. Operators can enable moderator-led setup with `!calendar setup` in unencrypted rooms or encrypted rooms with a crypto-enabled bot account.
-- **Set calendar app alerts and Matrix room notifications.** Calendar apps use the saved event alarm. Scheduled Matrix notifications are configured separately and require operator enablement and, in encrypted rooms, a crypto-enabled bot account.
+- **Set calendar app alerts and Matrix room notifications.** Calendar apps use the saved event alarm. Scheduled Matrix notifications are configured separately and require operator enablement and, in encrypted rooms, a crypto-enabled sender.
 - **Connect other calendar apps.** Eligible users can create separate, app-specific CalDAV credentials when private app access is enabled. An optional public read-only feed for an event-only calendar lets anyone with the link subscribe.
 - **Use the bot when widgets are unavailable.** List, inspect, create, and delete events with `!calendar` commands, subject to room permissions.
 

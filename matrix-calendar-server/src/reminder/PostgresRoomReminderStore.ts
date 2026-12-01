@@ -16,6 +16,7 @@
 
 import { randomUUID } from 'crypto';
 import postgres from 'postgres';
+import { PostgresAppserviceCryptoTransactionStore } from '../matrix/PostgresAppserviceCryptoTransactionStore';
 import {
   createReminderDeliveryKey,
   normalizeRoomReminderConfiguration,
@@ -192,6 +193,22 @@ const reminderStoreMigrations = [
         WHERE state IN ('pending', 'claimed');
     `,
   },
+  {
+    version: 6,
+    sql: `
+      CREATE TABLE matrix_calendar.appservice_crypto_devices (
+        device_key text PRIMARY KEY CHECK (device_key ~ '^[a-f0-9]{64}$'),
+        device_id text NOT NULL,
+        counts jsonb NOT NULL DEFAULT '{}'::jsonb,
+        fallback jsonb NOT NULL DEFAULT '[]'::jsonb
+      );
+      CREATE TABLE matrix_calendar.appservice_crypto_transactions (
+        device_key text NOT NULL REFERENCES matrix_calendar.appservice_crypto_devices(device_key),
+        transaction_hash text NOT NULL CHECK (transaction_hash ~ '^[a-f0-9]{64}$'),
+        PRIMARY KEY (device_key, transaction_hash)
+      );
+    `,
+  },
 ];
 const latestReminderStoreMigrationVersion = Math.max(
   ...reminderStoreMigrations.map(({ version }) => version),
@@ -251,6 +268,28 @@ export class PostgresRoomReminderStore implements RoomReminderStore {
   readonly enabled = true;
 
   constructor(private readonly sql: Sql) {}
+
+  async hasAppserviceCryptoState(deviceKey: string): Promise<boolean> {
+    if (!/^[a-f0-9]{64}$/u.test(deviceKey))
+      throw new Error('Invalid crypto device');
+    const rows = await this
+      .sql`SELECT 1 FROM matrix_calendar.appservice_crypto_devices WHERE device_key = ${deviceKey}`;
+    return rows.length === 1;
+  }
+
+  async createAppserviceCryptoTransactionStore(
+    deviceKey: string,
+    deviceId: string,
+    isNew: boolean,
+  ): Promise<PostgresAppserviceCryptoTransactionStore> {
+    const store = new PostgresAppserviceCryptoTransactionStore(
+      this.sql,
+      deviceKey,
+      deviceId,
+    );
+    await store.initialize(isNew);
+    return store;
+  }
 
   /**
    * Close only after module-destroy hooks have drained the reminder scheduler.

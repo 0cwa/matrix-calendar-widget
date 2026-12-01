@@ -228,7 +228,7 @@ async function expectBothSchemasOwnedByRole(
     ORDER BY schema
   `;
   expect(versions).toEqual([
-    { schema: 'matrix_calendar', version: 5, version_count: 5 },
+    { schema: 'matrix_calendar', version: 6, version_count: 6 },
     { schema: 'matrix_calendar_bindings', version: 1, version_count: 1 },
   ]);
 }
@@ -275,7 +275,7 @@ async function expectAllStoreSchemasOwnedByRole(
     ORDER BY schema
   `;
   expect(versions).toEqual([
-    { schema: 'matrix_calendar', version: 5, version_count: 5 },
+    { schema: 'matrix_calendar', version: 6, version_count: 6 },
     { schema: 'matrix_calendar_bindings', version: 1, version_count: 1 },
     {
       schema: 'matrix_calendar_private_clients',
@@ -467,6 +467,18 @@ describeWithDatabase('shared PostgreSQL binding and reminder database', () => {
       ),
     ).toEqual([persistedReminderState]);
 
+    const deviceKey = createHash('sha256').update(id).digest('hex');
+    const cryptoStore = await reminder.createAppserviceCryptoTransactionStore(
+      deviceKey,
+      'DEVICE',
+      true,
+    );
+    await cryptoStore.complete(
+      'synthetic-transaction',
+      { signed_curve25519: 3 },
+      [],
+    );
+
     const bindingState = {
       roomId: `!coexist-binding-${id}:example.test`,
       calendarId: `bound-${id}`,
@@ -512,6 +524,19 @@ describeWithDatabase('shared PostgreSQL binding and reminder database', () => {
       const restoredReminder = new PostgresRoomReminderStore(reminderSql);
       const restoredBinding = new PostgresRoomCalendarBindingStore(bindingSql);
       await expectBothSchemasOwnedByRole(bindingSql);
+      const restoredCrypto =
+        await restoredReminder.createAppserviceCryptoTransactionStore(
+          deviceKey,
+          'DEVICE',
+          false,
+        );
+      await expect(
+        restoredCrypto.isComplete('synthetic-transaction'),
+      ).resolves.toBe(true);
+      await expect(restoredCrypto.loadKeyState()).resolves.toEqual({
+        counts: { signed_curve25519: 3 },
+        fallback: [],
+      });
       await expect(
         restoredReminder.listConfigurations(
           reminderState.roomId,

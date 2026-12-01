@@ -109,7 +109,7 @@ and exact binding checks apply server-side on every relevant operation.
 | `ROOM_CALENDAR_EVENT_WRITES_ENABLED`             | Room event create/update/delete                                  | Room access enabled and current event-write authorization.                                                                                                                                                                             |
 | `ROOM_CALENDAR_SETUP_ENABLED`                    | Exact `!calendar setup` command                                  | Current calendar-manage permission, setup actor allowlist, bot membership/widget power, confirmed room encryption state, crypto-enabled bot account for encrypted rooms, safe widget URL, and binding store for a new dynamic binding. |
 | `MATRIX_CALENDAR_REMINDER_CONFIGURATION_ENABLED` | Supported room reminder settings                                 | Room access and app-owned reminder database. Does not start delivery.                                                                                                                                                                  |
-| `ROOM_CALENDAR_REMINDER_DELIVERY_ENABLED`        | Scheduled whole-room mentions                                    | Room access, selected principal, binding, canonical supported alarm, reminder database, confirmed room encryption state, a crypto-enabled bot account for encrypted rooms, and current mention permission.                             |
+| `ROOM_CALENDAR_REMINDER_DELIVERY_ENABLED`        | Scheduled whole-room mentions                                    | Room access, selected principal, binding, canonical supported alarm, reminder database, confirmed room encryption state, an encryption-ready selected sender for encrypted rooms, and current mention permission.                      |
 | `ROOM_CALENDAR_ACTION_MESSAGES_ENABLED`          | Best-effort notices after successful room widget event mutations | An authorized successful mutation and safe Matrix sending. Failure does not roll back the CalDAV change.                                                                                                                               |
 
 ### Bindings and setup actors
@@ -256,20 +256,21 @@ bounds under ADR045. See the [threat model](./threat-model.md).
 
 ## Matrix runtime and storage
 
-| Setting                               | Behavior                                                                                                                       |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `PORT`                                | HTTP listener port; deployment examples use `3000`.                                                                            |
-| `LOG_LEVEL`                           | One of `silent`, `fatal`, `error`, `warn`, `info`, `debug`, `trace`. Never enable secret-bearing request dumps.                |
-| `BOT_DISPLAYNAME`                     | Optional bot display name applied on startup.                                                                                  |
-| `STORAGE_FILE_DATA_PATH`              | Matrix SDK storage directory; default `storage`. Persist it in a deployment.                                                   |
-| `STORAGE_FILE_FILENAME`               | SDK session-store filename; default `bot.json`.                                                                                |
-| `ENABLE_CRYPTO`                       | Default `false`. Enables SDK crypto; encrypted reminders also require the bot-account principal and confirmed room encryption. |
-| `CRYPTO_DATA_PATH`                    | Crypto directory relative to the storage path; default `crypto`.                                                               |
-| `MATRIX_SERVER_EVENT_MAX_AGE_MINUTES` | Maximum age of incoming events handled after startup; default `5`.                                                             |
-| `MATRIX_FILTER_APPLY`                 | Apply the bot sync filter; default `true`.                                                                                     |
-| `MATRIX_FILTER_TIMELINE_LIMIT`        | Sync timeline limit; default `50`.                                                                                             |
-| `MATRIX_LINK_SHARE`                   | Base for room links; default `https://matrix.to/#/`.                                                                           |
-| `WELCOME_WORKFLOW_DEFAULT_LOCALE`     | Fallback locale for bot communication; default `en`.                                                                           |
+| Setting                                      | Behavior                                                                                                                                                                                                                        |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                                       | HTTP listener port; deployment examples use `3000`.                                                                                                                                                                             |
+| `LOG_LEVEL`                                  | One of `silent`, `fatal`, `error`, `warn`, `info`, `debug`, `trace`. Never enable secret-bearing request dumps.                                                                                                                 |
+| `BOT_DISPLAYNAME`                            | Optional bot display name applied on startup.                                                                                                                                                                                   |
+| `STORAGE_FILE_DATA_PATH`                     | Matrix SDK storage directory; default `storage`. Persist it in a deployment.                                                                                                                                                    |
+| `STORAGE_FILE_FILENAME`                      | SDK session-store filename; default `bot.json`.                                                                                                                                                                                 |
+| `ENABLE_CRYPTO`                              | Default `false`. Enables SDK crypto for encrypted room operations.                                                                                                                                                              |
+| `MATRIX_APPLICATION_SERVICE_CRYPTO_HS_TOKEN` | Optional, at least 16 characters. Enables the appservice crypto transaction ingress when `ENABLE_CRYPTO` is true and appservice mode is selected. Set it to the registration’s distinct `hs_token`; never reuse the `as_token`. |
+| `CRYPTO_DATA_PATH`                           | Crypto directory relative to the storage path; default `crypto`.                                                                                                                                                                |
+| `MATRIX_SERVER_EVENT_MAX_AGE_MINUTES`        | Maximum age of incoming events handled after startup; default `5`.                                                                                                                                                              |
+| `MATRIX_FILTER_APPLY`                        | Apply the bot sync filter; default `true`.                                                                                                                                                                                      |
+| `MATRIX_FILTER_TIMELINE_LIMIT`               | Sync timeline limit; default `50`.                                                                                                                                                                                              |
+| `MATRIX_LINK_SHARE`                          | Base for room links; default `https://matrix.to/#/`.                                                                                                                                                                            |
+| `WELCOME_WORKFLOW_DEFAULT_LOCALE`            | Fallback locale for bot communication; default `en`.                                                                                                                                                                            |
 
 ## Inherited meeting configuration
 

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import postgres from 'postgres';
 import {
   createReminderDeliveryKey,
@@ -119,6 +119,7 @@ async function waitForQueryActivity(
 describeWithDatabase('PostgresRoomReminderStore integration', () => {
   const roomId = `!reminder-store-${randomUUID()}:example.test`;
   const calendarId = 'room-calendar';
+  const cryptoDeviceKey = createHash('sha256').update(roomId).digest('hex');
   let sql: ReturnType<typeof postgres>;
   let store: PostgresRoomReminderStore;
   let initialized = false;
@@ -135,6 +136,8 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
     if (sql) {
       try {
         if (initialized) {
+          await sql`DELETE FROM matrix_calendar.appservice_crypto_transactions WHERE device_key = ${cryptoDeviceKey}`;
+          await sql`DELETE FROM matrix_calendar.appservice_crypto_devices WHERE device_key = ${cryptoDeviceKey}`;
           await sql`
             DELETE FROM matrix_calendar.reminder_deliveries
             WHERE room_id = ${roomId}
@@ -287,6 +290,7 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
       { version: 3 },
       { version: 4 },
       { version: 5 },
+      { version: 6 },
     ]);
     await store.deleteConfiguration(legacy);
   });
@@ -596,6 +600,40 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
     ]);
     expect(choices.filter(Boolean)).toHaveLength(1);
     await store.releaseDeliveryClaim(claim.deliveryKey, claim.claimToken);
+  });
+
+  it('retains old appservice transaction identities and device state across restart', async () => {
+    const deviceKey = cryptoDeviceKey;
+    const crypto = await store.createAppserviceCryptoTransactionStore(
+      deviceKey,
+      'DEVICE',
+      true,
+    );
+    for (let index = 0; index < 1100; index++) {
+      await crypto.complete(
+        `transaction-${index}`,
+        { signed_curve25519: index },
+        [],
+      );
+    }
+    const restored = await store.createAppserviceCryptoTransactionStore(
+      deviceKey,
+      'DEVICE',
+      false,
+    );
+    expect(await restored.isComplete('transaction-0')).toBe(true);
+    expect(await restored.isComplete('transaction-1099')).toBe(true);
+    expect(await restored.isComplete('unknown')).toBe(false);
+    expect(await restored.loadKeyState()).toEqual({
+      counts: { signed_curve25519: 1099 },
+      fallback: [],
+    });
+    await expect(
+      store.createAppserviceCryptoTransactionStore(deviceKey, 'OTHER', false),
+    ).rejects.toThrow();
+    await expect(
+      store.createAppserviceCryptoTransactionStore(deviceKey, 'DEVICE', true),
+    ).rejects.toThrow();
   });
 
   it('pins pending and claimed v4 deliveries to their original plaintext endpoint', async () => {
