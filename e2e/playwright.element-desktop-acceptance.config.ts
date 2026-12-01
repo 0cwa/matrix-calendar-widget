@@ -18,6 +18,8 @@ import type { PlaywrightTestConfig } from '@playwright/test';
 import { devices } from '@playwright/test';
 
 const config: PlaywrightTestConfig = {
+  // Keep native ES modules out of Playwright's CommonJS transform.
+  build: { external: ['**/*.mjs'] },
   testDir: './src',
   testMatch: 'elementDesktopCalendarAcceptance.spec.ts',
   timeout: 150_000,

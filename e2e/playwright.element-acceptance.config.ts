@@ -28,6 +28,8 @@ function privateAcceptanceBrowserArguments(): string[] {
 }
 
 const config: PlaywrightTestConfig = {
+  // Keep native ES modules out of Playwright's CommonJS transform.
+  build: { external: ['**/*.mjs'] },
   testDir: './src',
   testMatch: 'elementCalendarAcceptance.spec.ts',
   timeout: 180_000,
