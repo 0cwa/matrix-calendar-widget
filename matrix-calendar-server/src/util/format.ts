@@ -39,8 +39,8 @@ export const formatRRuleText = (
   t: TFunction,
   lng: string,
 ): string => {
-  /* IMPORTANT: This comments define the nested keys used below and are used to
-     extract them via i18next-parser
+  /* The extractor reads these keys for the shared recurrence formatter.
+     Keep defaults that contain nested translations in the locale files.
 
      These keys from calendar library:
 
@@ -50,10 +50,10 @@ export const formatRRuleText = (
     t('recurrenceEditor.ordinals.second', 'second')
     t('recurrenceEditor.ordinals.third', 'third')
 
-    t('recurrenceEditor.ruleText.daily_one', 'Every day$t(recurrenceEditor.ruleText.recurrenceEnd, {'context': '{{recurrenceEnd}}' })')
-    t('recurrenceEditor.ruleText.daily_other', 'Every {{count}} days$t(recurrenceEditor.ruleText.recurrenceEnd, {'context': '{{recurrenceEnd}}' })')
-    t('recurrenceEditor.ruleText.monthly_bymonthday_one', 'Every month on the $t(recurrenceEditor.ruleText.ordinal, {'count': {{bymonthday}}, 'ordinal': true })$t(recurrenceEditor.ruleText.recurrenceEnd, {'context': '{{recurrenceEnd}}' })')
-    t('recurrenceEditor.ruleText.monthly_bymonthday_other', 'Every {{count}} months on the $t(recurrenceEditor.ruleText.ordinal, {'count': {{bymonthday}}, 'ordinal': true })$t(recurrenceEditor.ruleText.recurrenceEnd, {'context': '{{recurrenceEnd}}' })')
+    t('recurrenceEditor.ruleText.daily_one')
+    t('recurrenceEditor.ruleText.daily_other')
+    t('recurrenceEditor.ruleText.monthly_bymonthday_one')
+    t('recurrenceEditor.ruleText.monthly_bymonthday_other')
     t('recurrenceEditor.ruleText.monthly_byweekday_one': 'Every month on the {{ordinalLabel}} {{byweekday}}$t(recurrenceEditor.ruleText.recurrenceEnd, {\'context\': \'{{recurrenceEnd}}\' })')
     t('recurrenceEditor.ruleText.monthly_byweekday_other': 'Every {{count}} months on the {{ordinalLabel}} {{byweekday}}$t(recurrenceEditor.ruleText.recurrenceEnd, {\'context\': \'{{recurrenceEnd}}\' })'
     t('recurrenceEditor.ruleText.monthly_simple_one': 'Every month$t(recurrenceEditor.ruleText.recurrenceEnd, {\'context\': \'{{recurrenceEnd}}\' })')
@@ -76,7 +76,7 @@ export const formatRRuleText = (
      These are general keys that can be used inside every other rule:
 
     t('recurrenceEditor.ruleText.recurrenceEnd_never', '')
-    t('recurrenceEditor.ruleText.recurrenceEnd_until', ' until {{ untilDate, datetime(year: \'numeric\'; month: \'long\'; day: \'numeric\') }}')
+    t('recurrenceEditor.ruleText.recurrenceEnd_until')
     t('recurrenceEditor.ruleText.recurrenceEnd_count', ' $t(recurrenceEditor.ruleText.afterMeetingCount, {"count": {{afterMeetingCount}}, "ordinal": false })')
 
      This keys are required to support multiple plurals:

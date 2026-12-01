@@ -38,17 +38,17 @@ export class TemplateHelper {
     const rrule = entry.rrule;
     const recurrence = rrule ? formatRRuleText(rrule, i18next.t, lng) : '';
 
-    /* IMPORTANT: This comments define the nested keys used below and are used to
-       extract them via i18next-parser
+    /* The extractor reads these nested keys from comments.
+       Keep the values with newlines in the locale files.
 
       t('meeting.invite.messageByOrganizer_none', '')
-      t('meeting.invite.messageByOrganizer_present', '\nyou\'ve been invited to a meeting by {{organizerDisplayName}}')
+      t('meeting.invite.messageByOrganizer_present')
 
       t('meeting.invite.messageDescription_none', '')
-      t('meeting.invite.messageDescription_present', '\n<hr><i>{{description}}</i>')
+      t('meeting.invite.messageDescription_present')
 
       t('meeting.invite.messageRecurrence_none', '')
-      t('meeting.invite.messageRecurrence_present', '\n🔁 Recurrence: {{recurrence}}<br/>')
+      t('meeting.invite.messageRecurrence_present')
     */
 
     const message = i18next.t(
