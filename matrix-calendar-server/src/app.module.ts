@@ -55,6 +55,7 @@ import { initializeI18next } from './i18n';
 import { IAppConfiguration } from './IAppConfiguration';
 import { RoomMatrixEventsReader } from './io/RoomMatrixEventsReader';
 import { WidgetLayoutConfigReader } from './io/WidgetLayoutConfigReader';
+import { CryptoCompatibleMatrixClient } from './matrix/CryptoCompatibleMatrixClient';
 import { MatrixClientProxyHandler } from './matrix/MatrixClientProxyHandler';
 import {
   AutojoinRoomsMixin,
@@ -341,7 +342,7 @@ const matrixClientFactory: FactoryProvider<Promise<MatrixClient>> = {
     // create server object
     const server = matrixClientFactoryHelper.getServer(appConfig);
     // create matrix client
-    const client = new MatrixClient(
+    const client = new CryptoCompatibleMatrixClient(
       server.url,
       server.accessToken,
       storage,
