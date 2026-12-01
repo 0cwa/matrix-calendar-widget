@@ -14,11 +14,18 @@
  * limitations under the License.
  */
 
-import { TFunction } from 'i18next';
 import { sortBy } from 'lodash';
 import { Info } from 'luxon';
 import { Frequency, Options, RRule } from 'rrule';
 import { isWeekdays, normalizeByWeekday, normalizeNumeric } from './helpers';
+
+type TranslateRecurrence = {
+  (
+    key: string,
+    options: { lng: string; defaultValue: string } & Record<string, unknown>,
+  ): string;
+  (key: string, defaultValue: string, options: { lng: string }): string;
+};
 
 export function parseRRule(rule: string): Partial<Options> {
   // parseString automatically ignores the missing RRULE: prefix
@@ -33,7 +40,7 @@ export function parseRRule(rule: string): Partial<Options> {
 
 export const formatRRuleText = (
   rule: string,
-  t: TFunction,
+  t: TranslateRecurrence,
   lng: string,
 ): string => {
   const formatWeekdayAsLocaleString = (byWeekday: number) =>
@@ -235,7 +242,11 @@ export const formatRRuleText = (
   });
 };
 
-export function getOrdinalLabel(ordinal: number, t: TFunction, lng: string) {
+export function getOrdinalLabel(
+  ordinal: number,
+  t: TranslateRecurrence,
+  lng: string,
+) {
   switch (ordinal) {
     case 1:
       return t('recurrenceEditor.ordinals.first', 'first', { lng });
