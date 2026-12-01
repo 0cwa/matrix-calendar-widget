@@ -15,6 +15,11 @@
  */
 
 import {
+  DeviceId,
+  OlmMachine,
+  UserId,
+} from '@matrix-org/matrix-sdk-crypto-nodejs';
+import {
   RustSdkCryptoStorageProvider,
   SimpleFsStorageProvider,
 } from 'matrix-bot-sdk';
@@ -102,6 +107,34 @@ export class AppserviceCryptoClient {
           userDevices[credential.deviceId]
         )
           throw new Error();
+      }
+      if (!uninitialized) {
+        const machine = await OlmMachine.initialize(
+          new UserId(credential.userId),
+          new DeviceId(credential.deviceId),
+          cryptoStore.storagePath,
+          '',
+          cryptoStore.storageType,
+        );
+        try {
+          const keys = machine.identityKeys;
+          const localIdentity = {
+            deviceEd25519: keys.ed25519.toBase64(),
+            deviceCurve25519: keys.curve25519.toBase64(),
+          };
+          const published = await client.getUserDevices([credential.userId]);
+          if (
+            !matchesPublishedDeviceKeys(
+              localIdentity,
+              published,
+              credential.userId,
+              credential.deviceId,
+            )
+          )
+            throw new Error();
+        } finally {
+          machine.close();
+        }
       }
       if (!client.crypto) throw new Error();
       await client.crypto.prepare(await client.getJoinedRooms());

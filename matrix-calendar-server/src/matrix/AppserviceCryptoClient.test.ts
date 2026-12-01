@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+import {
+  DeviceId,
+  OlmMachine,
+  UserId,
+} from '@matrix-org/matrix-sdk-crypto-nodejs';
+import { RustSdkCryptoStorageProvider } from 'matrix-bot-sdk';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,6 +74,66 @@ describe('AppserviceCryptoClient', () => {
         'DEVICE',
       ),
     ).toBe(false);
+  });
+  it('rejects mismatched persisted identity before SDK preparation or key upload', async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), 'appservice-identity-'),
+    );
+    const query = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getUserDevices')
+      .mockResolvedValue({
+        failures: {},
+        device_keys: {
+          '@service:example.test': {
+            DEVICE: {
+              user_id: '@service:example.test',
+              device_id: 'DEVICE',
+              keys: {
+                'ed25519:DEVICE': 'different',
+                'curve25519:DEVICE': 'different',
+              },
+            },
+          },
+        },
+      } as never);
+    const rooms = jest.spyOn(
+      CryptoCompatibleMatrixClient.prototype,
+      'getJoinedRooms',
+    );
+    try {
+      const cryptoPath = path.join(directory, 'crypto');
+      await mkdir(cryptoPath);
+      const storage = new RustSdkCryptoStorageProvider(cryptoPath);
+      await storage.setDeviceId('DEVICE');
+      const machine = await OlmMachine.initialize(
+        new UserId('@service:example.test'),
+        new DeviceId('DEVICE'),
+        storage.storagePath,
+        '',
+        storage.storageType,
+      );
+      machine.close();
+      const device = {
+        directory,
+        credential: async () => ({
+          userId: '@service:example.test',
+          deviceId: 'DEVICE',
+          accessToken: 'secret',
+        }),
+      } as unknown as AppserviceCryptoDevice;
+      await expect(
+        new AppserviceCryptoClient(
+          device,
+          'https://matrix.example.test',
+        ).start(),
+      ).rejects.toThrow('Appservice crypto client unavailable');
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(rooms).not.toHaveBeenCalled();
+    } finally {
+      query.mockRestore();
+      rooms.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
   it('refuses a missing or empty crypto database for an existing device', async () => {
     const directory = await mkdtemp(
