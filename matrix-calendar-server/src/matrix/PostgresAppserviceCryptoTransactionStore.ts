@@ -27,6 +27,7 @@ export class PostgresAppserviceCryptoTransactionStore implements AppserviceCrypt
     private readonly sql: Sql,
     private readonly deviceKey: string,
     private readonly deviceId: string,
+    private readonly ownerId: string,
   ) {
     if (
       !/^[a-f0-9]{64}$/u.test(deviceKey) ||
@@ -59,7 +60,7 @@ export class PostgresAppserviceCryptoTransactionStore implements AppserviceCrypt
 
   async begin(id: string): Promise<void> {
     const rows = await this
-      .sql`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET inflight_hash = ${hash(id)} WHERE device_key = ${this.deviceKey} AND dirty = true AND inflight_hash IS NULL RETURNING device_key`;
+      .sql`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET inflight_hash = ${hash(id)} WHERE device_key = ${this.deviceKey} AND dirty = true AND owner_id = ${this.ownerId} AND inflight_hash IS NULL RETURNING device_key`;
     if (rows.length !== 1)
       throw new Error('Appservice crypto update requires recovery');
   }
@@ -91,7 +92,7 @@ export class PostgresAppserviceCryptoTransactionStore implements AppserviceCrypt
       if (updated.length !== 1)
         throw new Error('Appservice crypto state unavailable');
       const fence =
-        await transaction`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET inflight_hash = NULL WHERE device_key = ${this.deviceKey} AND dirty = true AND inflight_hash = ${hash(id)} RETURNING device_key`;
+        await transaction`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET inflight_hash = NULL WHERE device_key = ${this.deviceKey} AND dirty = true AND owner_id = ${this.ownerId} AND inflight_hash = ${hash(id)} RETURNING device_key`;
       if (fence.length !== 1)
         throw new Error('Appservice crypto update requires recovery');
       await transaction`INSERT INTO matrix_calendar.appservice_crypto_transactions (device_key, transaction_hash) VALUES (${this.deviceKey}, ${hash(id)}) ON CONFLICT DO NOTHING`;

@@ -74,6 +74,20 @@ export class AppserviceCryptoRuntime {
     }
   }
 
+  async beginSend(): Promise<void> {
+    if (!this.isIngressHealthy() || !this.deliveryReleased)
+      throw new Error('Crypto ingress unavailable');
+    await this.reminderStore.beginAppserviceCryptoSend(
+      path.basename(this.device.directory),
+    );
+  }
+
+  async finishSend(): Promise<void> {
+    await this.reminderStore.finishAppserviceCryptoSend(
+      path.basename(this.device.directory),
+    );
+  }
+
   isDeliveryReleased(): boolean {
     return this.deliveryReleased;
   }
@@ -216,8 +230,11 @@ export class AppserviceCryptoRuntime {
     client: CryptoCompatibleMatrixClient;
     transactions: AppserviceCryptoTransactions;
   }> {
+    const deviceKey = path.basename(this.device.directory);
+    let guarded = false;
     try {
-      const deviceKey = path.basename(this.device.directory);
+      await this.reminderStore.beginAppserviceCryptoSend(deviceKey);
+      guarded = true;
       const storedDeviceId =
         await this.reminderStore.getAppserviceCryptoDeviceId(deviceKey);
       const hasCredential = await this.device.hasStoredCredential();
@@ -254,8 +271,17 @@ export class AppserviceCryptoRuntime {
         store,
       );
       this.preparedTransactions = transactions;
+      await this.reminderStore.finishAppserviceCryptoSend(deviceKey);
+      guarded = false;
       return { client, transactions };
     } catch {
+      if (guarded) {
+        try {
+          await this.reminderStore.finishAppserviceCryptoSend(deviceKey);
+        } catch {
+          // A lost owner leaves the durable marker for recovery.
+        }
+      }
       throw new Error('Appservice crypto runtime unavailable');
     }
   }

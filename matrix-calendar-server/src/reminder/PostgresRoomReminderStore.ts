@@ -205,6 +205,8 @@ const reminderStoreMigrations = [
       CREATE TABLE matrix_calendar.appservice_crypto_ingress_sessions (
         device_key text PRIMARY KEY CHECK (device_key ~ '^[a-f0-9]{64}$'),
         dirty boolean NOT NULL,
+        owner_id text,
+        send_inflight boolean NOT NULL DEFAULT false,
         inflight_hash text CHECK (inflight_hash IS NULL OR inflight_hash ~ '^[a-f0-9]{64}$')
       );
       CREATE TABLE matrix_calendar.appservice_crypto_transactions (
@@ -272,6 +274,13 @@ function readConfigurationRow(
 export class PostgresRoomReminderStore implements RoomReminderStore {
   readonly enabled = true;
 
+  private cryptoOwner?: {
+    connection: Sql;
+    live: () => boolean;
+    id: string;
+    deviceKey: string;
+    pid: number;
+  };
   private readonly beforeClose: Array<() => Promise<void>> = [];
 
   constructor(private readonly sql: Sql) {}
@@ -286,8 +295,41 @@ export class PostgresRoomReminderStore implements RoomReminderStore {
   ): Promise<boolean> {
     if (!/^[a-f0-9]{64}$/u.test(deviceKey))
       throw new Error('Invalid crypto device');
-    return this.sql.begin(async (transaction) => {
+    if (this.cryptoOwner) return false;
+    let connected = true;
+    const connection = postgres({
+      ...this.sql.options,
+      max: 1,
+      idle_timeout: 0,
+      max_lifetime: null,
+      onclose: () => {
+        connected = false;
+      },
+    } as unknown as postgres.Options<Record<string, postgres.PostgresType>>);
+    try {
+      const [lock] =
+        await connection`SELECT pg_try_advisory_lock(hashtextextended(${deviceKey}, 0)) AS acquired, pg_backend_pid() AS pid`;
+      if (!lock.acquired) {
+        await connection.end({ timeout: 1 });
+        return false;
+      }
+      this.cryptoOwner = {
+        connection,
+        live: () => connected,
+        id: randomUUID(),
+        deviceKey,
+        pid: lock.pid as number,
+      };
+    } catch (error) {
+      await connection.end({ timeout: 1 });
+      throw error;
+    }
+    return connection.begin(async (transaction) => {
+      const [identity] = await transaction`SELECT pg_backend_pid() AS pid`;
+      if (!connected || identity.pid !== this.cryptoOwner!.pid)
+        throw new Error('Crypto ownership unavailable');
       await transaction`INSERT INTO matrix_calendar.appservice_crypto_ingress_sessions (device_key, dirty) VALUES (${deviceKey}, false) ON CONFLICT DO NOTHING`;
+      await transaction`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET owner_id = ${this.cryptoOwner!.id} WHERE device_key = ${deviceKey}`;
       const rows =
         await transaction`SELECT dirty, inflight_hash FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${deviceKey} FOR UPDATE`;
       if (
@@ -302,20 +344,63 @@ export class PostgresRoomReminderStore implements RoomReminderStore {
   }
 
   async endAppserviceCryptoIngressSession(deviceKey: string): Promise<void> {
+    if (!(await this.hasCryptoOwnership(deviceKey)))
+      throw new Error('Crypto ownership unavailable');
     const rows = await this
-      .sql`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET dirty = false WHERE device_key = ${deviceKey} AND dirty = true AND inflight_hash IS NULL RETURNING device_key`;
+      .sql`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET dirty = false WHERE device_key = ${deviceKey} AND owner_id = ${this.cryptoOwner!.id} AND dirty = true AND send_inflight = false AND inflight_hash IS NULL RETURNING device_key`;
     if (rows.length !== 1)
       throw new Error('Appservice crypto ingress fence unavailable');
   }
 
   async canRecoverAppserviceCryptoIngress(deviceKey: string): Promise<boolean> {
+    if (!(await this.hasCryptoOwnership(deviceKey))) return false;
     const rows = await this
-      .sql`SELECT dirty, inflight_hash FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${deviceKey}`;
+      .sql`SELECT dirty, inflight_hash, send_inflight FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${deviceKey} AND owner_id = ${this.cryptoOwner!.id}`;
     return (
       rows.length === 1 &&
       rows[0].dirty === true &&
-      rows[0].inflight_hash === null
+      rows[0].inflight_hash === null &&
+      rows[0].send_inflight === false
     );
+  }
+
+  async beginAppserviceCryptoSend(deviceKey: string): Promise<void> {
+    if (!(await this.hasCryptoOwnership(deviceKey)))
+      throw new Error('Crypto ownership unavailable');
+    const rows = await this
+      .sql`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET send_inflight = true WHERE device_key = ${deviceKey} AND owner_id = ${this.cryptoOwner!.id} AND dirty = true AND send_inflight = false AND inflight_hash IS NULL RETURNING device_key`;
+    if (rows.length !== 1) throw new Error('Crypto send unavailable');
+  }
+
+  async finishAppserviceCryptoSend(deviceKey: string): Promise<void> {
+    if (!(await this.hasCryptoOwnership(deviceKey)))
+      throw new Error('Crypto ownership unavailable');
+    const rows = await this
+      .sql`UPDATE matrix_calendar.appservice_crypto_ingress_sessions SET send_inflight = false WHERE device_key = ${deviceKey} AND owner_id = ${this.cryptoOwner!.id} AND send_inflight = true RETURNING device_key`;
+    if (rows.length !== 1) throw new Error('Crypto send unavailable');
+  }
+
+  async hasCryptoOwnership(deviceKey: string): Promise<boolean> {
+    const owner = this.cryptoOwner;
+    if (!owner || owner.deviceKey !== deviceKey || !owner.live()) return false;
+    try {
+      const [row] = await owner.connection`SELECT pg_backend_pid() AS pid`;
+      return owner.live() && row.pid === owner.pid;
+    } catch {
+      return false;
+    }
+  }
+
+  async releaseCryptoOwnership(): Promise<void> {
+    const owner = this.cryptoOwner;
+    this.cryptoOwner = undefined;
+    if (!owner) return;
+    try {
+      if (owner.live())
+        await owner.connection`SELECT pg_advisory_unlock(hashtextextended(${owner.deviceKey}, 0))`;
+    } finally {
+      await owner.connection.end({ timeout: 1 });
+    }
   }
 
   async getAppserviceCryptoDeviceId(
@@ -355,6 +440,7 @@ export class PostgresRoomReminderStore implements RoomReminderStore {
       this.sql,
       deviceKey,
       deviceId,
+      this.cryptoOwner?.id ?? '',
     );
     await store.initialize(isNew);
     return store;
@@ -367,6 +453,7 @@ export class PostgresRoomReminderStore implements RoomReminderStore {
    */
   async onApplicationShutdown(): Promise<void> {
     await Promise.all(this.beforeClose.map((action) => action()));
+    await this.releaseCryptoOwnership();
     await this.sql.end({ timeout: 5 });
   }
 

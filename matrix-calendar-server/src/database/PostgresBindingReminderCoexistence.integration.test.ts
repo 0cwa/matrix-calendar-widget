@@ -468,12 +468,12 @@ describeWithDatabase('shared PostgreSQL binding and reminder database', () => {
     ).toEqual([persistedReminderState]);
 
     const deviceKey = createHash('sha256').update(id).digest('hex');
+    expect(await reminder.beginAppserviceCryptoIngressSession(deviceKey)).toBe(
+      true,
+    );
     const cryptoStore = await reminder.createAppserviceCryptoTransactionStore(
       deviceKey,
       'DEVICE',
-      true,
-    );
-    expect(await reminder.beginAppserviceCryptoIngressSession(deviceKey)).toBe(
       true,
     );
     await cryptoStore.begin('synthetic-transaction');

@@ -423,7 +423,10 @@ above. The operator must establish the correct ordering externally: the server
 cannot reconstruct an overloaded request that was never committed. If a crypto
 update was interrupted, recovery returns 409 and the gateway keeps ingress held;
 restore a known-consistent, stopped-server backup of both the crypto directory
-and reminder database and reconcile the homeserver queue. Never clear database
+and reminder database and reconcile the homeserver queue and any messages sent
+since that backup. An SDK initialization interrupted by loss of ownership or an
+encrypted send interrupted before completion also leaves this hold, including a
+failed HTTP send whose outcome is uncertain. Never clear database
 fences manually. A clean shutdown with no pending or rejected transactions
 allows the next process to start normally, subject to the delivery hold.
 

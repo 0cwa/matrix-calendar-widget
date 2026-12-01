@@ -33,6 +33,8 @@ describe('AppserviceCryptoRuntime', () => {
     global.fetch = fetchMock;
     try {
       const store = {
+        beginAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
+        finishAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
         getAppserviceCryptoDeviceId: jest.fn().mockResolvedValue('DEVICE'),
       } as unknown as PostgresRoomReminderStore;
       const runtime = new AppserviceCryptoRuntime(
@@ -64,6 +66,8 @@ describe('AppserviceCryptoRuntime', () => {
       .mockResolvedValue('DEVICE');
     try {
       const store = {
+        beginAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
+        finishAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
         getAppserviceCryptoDeviceId: getDevice,
       } as unknown as PostgresRoomReminderStore;
       const runtime = new AppserviceCryptoRuntime(
@@ -104,6 +108,8 @@ describe('AppserviceCryptoRuntime', () => {
       .mockResolvedValue(client);
     const activate = jest.fn().mockResolvedValue(undefined);
     const store = {
+      beginAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
+      finishAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
       getAppserviceCryptoDeviceId: jest.fn().mockResolvedValue(''),
       activateAppserviceCryptoDevice: activate,
       createAppserviceCryptoTransactionStore: jest.fn().mockResolvedValue({}),
@@ -133,6 +139,8 @@ describe('AppserviceCryptoRuntime', () => {
       .mockRejectedValue(new Error('connection lost'));
     const reserve = jest.fn().mockResolvedValue(undefined);
     const store = {
+      beginAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
+      finishAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
       getAppserviceCryptoDeviceId: jest
         .fn()
         .mockResolvedValueOnce(undefined)
@@ -213,6 +221,8 @@ describe('AppserviceCryptoRuntime', () => {
 
   it('requires reconciliation after an unclean restart and orders its oldest transaction first', async () => {
     const store = {
+      beginAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
+      finishAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
       beginAppserviceCryptoIngressSession: jest.fn().mockResolvedValue(false),
       canRecoverAppserviceCryptoIngress: jest.fn().mockResolvedValue(true),
     } as unknown as PostgresRoomReminderStore;
@@ -239,6 +249,8 @@ describe('AppserviceCryptoRuntime', () => {
 
   it('refuses recovery of an ambiguous crypto update', async () => {
     const store = {
+      beginAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
+      finishAppserviceCryptoSend: jest.fn().mockResolvedValue(undefined),
       beginAppserviceCryptoIngressSession: jest.fn().mockResolvedValue(false),
       canRecoverAppserviceCryptoIngress: jest.fn().mockResolvedValue(false),
     } as unknown as PostgresRoomReminderStore;

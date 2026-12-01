@@ -514,6 +514,8 @@ describe('MatrixAppServiceReminderTransport', () => {
     const storeRoom = jest.fn().mockResolvedValue(undefined);
     const isIngressHealthy = jest.fn().mockReturnValue(true);
     const appserviceCrypto = {
+      beginSend: jest.fn().mockResolvedValue(undefined),
+      finishSend: jest.fn().mockResolvedValue(undefined),
       isIngressHealthy,
       isDeliveryReleased: () => true,
       start: async () => ({
@@ -580,6 +582,12 @@ describe('MatrixAppServiceReminderTransport', () => {
         async () => true,
       ),
     ).resolves.toBe('sent');
+    expect(
+      (appserviceCrypto.beginSend as jest.Mock).mock.invocationCallOrder[0],
+    ).toBeLessThan(encrypt.mock.invocationCallOrder[0]);
+    expect(
+      (appserviceCrypto.finishSend as jest.Mock).mock.invocationCallOrder[0],
+    ).toBeGreaterThan(fetchMock.mock.invocationCallOrder[6]);
     expect(refreshDeviceLists).toHaveBeenCalledWith([senderUserId]);
     expect(storeRoom).toHaveBeenCalledWith(roomId, {
       algorithm: 'm.megolm.v1.aes-sha2',
@@ -618,6 +626,7 @@ describe('MatrixAppServiceReminderTransport', () => {
       ),
     ).rejects.toMatchObject({ code: 'authorization-denied' });
     expect(interruptedFetch).toHaveBeenCalledTimes(6);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(1);
     isIngressHealthy.mockReturnValue(true);
     encrypt.mockRejectedValueOnce(new Error('private error'));
     const failedFetch = makeFetch();

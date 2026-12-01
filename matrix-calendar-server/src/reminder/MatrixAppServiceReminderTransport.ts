@@ -374,6 +374,7 @@ export class MatrixReminderTransportBase
     if (encrypted !== authorization.encrypted) {
       throw new MatrixReminderTransportError('authorization-denied');
     }
+    let guardedCrypto: AppserviceCryptoRuntime | undefined;
     let sendToken = this.options.bearerToken;
     let sendAsDevice = false;
     let eventType: ReminderDeliveryEventType = 'm.room.message';
@@ -390,6 +391,8 @@ export class MatrixReminderTransportBase
             cryptoRuntime.start(),
             signal,
           );
+          await cryptoRuntime.beginSend();
+          guardedCrypto = cryptoRuntime;
           const members = await this.getJoinedRoomMembers(roomId, signal);
           content = await resolveWithAbort(
             transactions.runExclusive(async () => {
@@ -501,6 +504,7 @@ export class MatrixReminderTransportBase
     ) {
       throw new MatrixReminderTransportError('invalid-response');
     }
+    if (guardedCrypto) await guardedCrypto.finishSend();
     return 'sent';
   }
 

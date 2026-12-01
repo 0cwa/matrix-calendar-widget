@@ -38,7 +38,9 @@ restores the hold and its ordered retry must complete before another release.
 A durable ingress fence holds processing after an unclean shutdown until an
 operator reconciles the oldest pending homeserver transaction. A durable
 in-flight marker prevents replay after an ambiguous crypto update; recovery
-then requires a consistent crypto-directory and database restore.
+then requires a consistent crypto-directory and database restore. A held
+PostgreSQL advisory lock and durable owner generation fence concurrent service
+instances; an in-flight marker spans SDK initialization and encrypted sends.
 Current membership, power, binding, reminder claim and room encryption checks
 remain independent. The service assumes one replica.
 
