@@ -22,6 +22,8 @@ import { devices } from '@playwright/test';
  * See https://playwright.dev/docs/test-configuration.
  */
 const config: PlaywrightTestConfig = {
+  // Keep native ES modules out of Playwright's CommonJS transform.
+  build: { external: ['**/*.mjs'] },
   testDir: './src',
   // Tests are really slow on CI, increase the timeout
   timeout: 120_000,
