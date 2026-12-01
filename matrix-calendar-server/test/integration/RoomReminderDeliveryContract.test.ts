@@ -24,10 +24,10 @@ import type { RoomCalendarBinding } from '../../src/model/IRoomCalendarBinding';
 import type { RoomCalendarBindingStore } from '../../src/model/IRoomCalendarBindingStore';
 import { CanonicalRoomReminderSchedulerSource } from '../../src/reminder/CanonicalRoomReminderSchedulerSource';
 import { MatrixAppServiceReminderTransport } from '../../src/reminder/MatrixAppServiceReminderTransport';
-import { buildRoomMentionMessage } from '../../src/reminder/RoomMentionMessage';
 import {
   ROOM_REMINDER_SCHEDULER_LIMITS,
   RoomReminderScheduler,
+  RoomReminderSchedulerSender,
 } from '../../src/reminder/RoomReminderScheduler';
 import { ConfiguredReminderSchedulerRuntimeSource } from '../../src/reminder/RoomReminderSchedulerRuntime';
 import {
@@ -346,39 +346,33 @@ describeContract(
         formatLocal(eventStartForScan()),
       ]);
 
-      const scheduler = createScheduler();
-      const report = await scheduler.runOnce();
-      expect(report.deliveryClaimsAcquired).toBe(1);
-      expect(report.deliveriesSent).toBe(1);
+      let acknowledgedSends = 0;
+      const sender: RoomReminderSchedulerSender = {
+        sendRoomMention: async (...args) => {
+          const result = await matrixTransport.sendRoomMention(...args);
+          acknowledgedSends += 1;
+          if (acknowledgedSends < 3) {
+            // The homeserver accepted the event, but the scheduler did not
+            // receive confirmation and must retry under its durable claim.
+            throw new Error('Synthetic lost response');
+          }
+          return result;
+        },
+      };
+      const scheduler = createScheduler(sender);
+      const first = await scheduler.runOnce();
+      const second = await scheduler.runOnce();
+      const third = await scheduler.runOnce();
+      expect(first.deliveryClaimsAcquired).toBe(1);
+      expect(first.deliveryFailures).toBe(1);
+      expect(second.deliveryClaimsAcquired).toBe(1);
+      expect(second.deliveryFailures).toBe(1);
+      expect(third.deliveryClaimsAcquired).toBe(1);
+      expect(third.deliveriesSent).toBe(1);
       expect(uidReportCount).toBeGreaterThanOrEqual(2);
       expect(uidQueryIncludedExpectedValue).toBe(true);
 
       const transactionId = `mcal-reminder-${createReminderDeliveryKey(candidate.identity)}`;
-      const delivery = await canonicalSource.resolveCurrentDelivery(
-        configuration,
-        candidate.identity,
-        window,
-        new AbortController().signal,
-      );
-      if (!delivery) {
-        throw new Error('Canonical reminder delivery is unavailable');
-      }
-      const message = buildRoomMentionMessage(delivery.body);
-      await matrixTransport.sendRoomMention(
-        roomId,
-        calendarId,
-        message,
-        transactionId,
-        new AbortController().signal,
-      );
-      await matrixTransport.sendRoomMention(
-        roomId,
-        calendarId,
-        message,
-        transactionId,
-        new AbortController().signal,
-      );
-
       expect(transactionIds).toEqual([
         transactionId,
         transactionId,
@@ -505,13 +499,15 @@ describeContract(
   },
 );
 
-function createScheduler(): RoomReminderScheduler {
+function createScheduler(
+  sender: RoomReminderSchedulerSender = matrixTransport,
+): RoomReminderScheduler {
   return new RoomReminderScheduler({
     store,
     runtime,
     canonical: canonicalSource,
     matrixState: matrixTransport,
-    sender: matrixTransport,
+    sender,
     now: () => new Date(scanNow.getTime()),
   });
 }
