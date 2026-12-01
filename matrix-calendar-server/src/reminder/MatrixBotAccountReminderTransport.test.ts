@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { MatrixClient } from 'matrix-bot-sdk';
 import type { RoomCalendarPrincipalIdentity } from '../service/RoomCalendarPrincipalIdentity';
 import { MatrixReminderTransportError } from './MatrixAppServiceReminderTransport';
 import { MatrixBotAccountReminderTransport } from './MatrixBotAccountReminderTransport';
@@ -162,6 +163,7 @@ describe('MatrixBotAccountReminderTransport', () => {
         }),
       )
       .mockResolvedValueOnce(json({ room_version: '10' }))
+      .mockResolvedValueOnce(json({ errcode: 'M_NOT_FOUND' }, 404))
       .mockResolvedValueOnce(json({ event_id: '$sent:example.test' }));
     const runtime = createRuntime();
     const transport = createTransport(fetchMock, runtime);
@@ -175,11 +177,11 @@ describe('MatrixBotAccountReminderTransport', () => {
     );
 
     expect(runtime.getCurrentConfiguration).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
     for (const [url, init] of fetchMock.mock.calls) {
       assertBotRequest(url, init);
     }
-    const [sendUrl, sendInit] = fetchMock.mock.calls[4];
+    const [sendUrl, sendInit] = fetchMock.mock.calls[5];
     expect(new URL(String(sendUrl)).pathname).toBe(
       `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${transactionId}`,
     );
@@ -193,6 +195,90 @@ describe('MatrixBotAccountReminderTransport', () => {
         'm.mentions': { room: true },
       },
     });
+  });
+
+  it('encrypts reminders with the stable transaction ID and never sends plaintext on crypto failure', async () => {
+    const encryptRoomEvent = jest.fn().mockResolvedValue({
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: 'ciphertext',
+    });
+    const matrixClient = {
+      getUserId: jest.fn().mockResolvedValue(botIdentity.userId),
+      crypto: {
+        isRoomEncrypted: jest.fn().mockResolvedValue(true),
+        encryptRoomEvent,
+      },
+    } as unknown as MatrixClient;
+    const makeFetch = () =>
+      createFetchMock()
+        .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }))
+        .mockResolvedValueOnce(json({ joined: { [botIdentity.userId]: {} } }))
+        .mockResolvedValueOnce(
+          json({
+            users: { [botIdentity.userId]: 100 },
+            notifications: { room: 0 },
+          }),
+        )
+        .mockResolvedValueOnce(json({ room_version: '10' }))
+        .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }))
+        .mockResolvedValueOnce(json({ event_id: '$sent' }));
+    const fetchMock = makeFetch();
+    const transport = new MatrixBotAccountReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        accessToken,
+        principalIdentityProvider: { resolve: async () => botIdentity },
+        matrixClient,
+      },
+      createRuntime(),
+      fetchMock,
+    );
+    await expect(
+      transport.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+      ),
+    ).resolves.toBe('sent');
+    expect(encryptRoomEvent).toHaveBeenCalledWith(
+      roomId,
+      'm.room.message',
+      message.content,
+    );
+    const [url, init] = fetchMock.mock.calls[5];
+    expect(new URL(String(url)).pathname).toContain(
+      `/send/m.room.encrypted/${transactionId}`,
+    );
+    expect(JSON.parse(String(init?.body))).toEqual({
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: 'ciphertext',
+    });
+    encryptRoomEvent.mockRejectedValueOnce(new Error('private crypto details'));
+    const failedFetch = makeFetch();
+    const failed = new MatrixBotAccountReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        accessToken,
+        principalIdentityProvider: { resolve: async () => botIdentity },
+        matrixClient,
+      },
+      createRuntime(),
+      failedFetch,
+    );
+    await expect(
+      failed.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+      ),
+    ).rejects.toEqual(new MatrixReminderTransportError('request-failed'));
+    expect(
+      failedFetch.mock.calls.every(([, request]) => request?.method !== 'PUT'),
+    ).toBe(true);
   });
 
   it('fails before any HTTP request when identity resolution fails or selects another mode', async () => {

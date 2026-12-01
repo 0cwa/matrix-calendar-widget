@@ -70,6 +70,8 @@ function makePendingRecord(
 
 function makeHarness(options?: {
   enabled?: boolean;
+  encryptedRoomsEnabled?: boolean;
+  cryptoReady?: boolean;
   storeEnabled?: boolean;
   staticBindings?: readonly RoomCalendarBinding[];
   allowedActorServerNames?: readonly string[];
@@ -90,6 +92,7 @@ function makeHarness(options?: {
 }) {
   const configuration = {
     enabled: options?.enabled ?? true,
+    encryptedRoomsEnabled: options?.encryptedRoomsEnabled ?? false,
     staticBindings: options?.staticBindings ?? [],
     allowedActorServerNames: options?.allowedActorServerNames,
   };
@@ -97,6 +100,11 @@ function makeHarness(options?: {
     canManageCalendars: jest.fn().mockResolvedValue(options?.manager ?? true),
   };
   const matrixClient: RoomCalendarSetupMatrixPreconditionsPort = {
+    crypto: {
+      isRoomEncrypted: jest
+        .fn()
+        .mockResolvedValue(options?.cryptoReady ?? false),
+    },
     getJoinedRoomMembers: jest
       .fn()
       .mockResolvedValue(options?.joinedMembers ?? [BOT_ID]),
@@ -293,6 +301,43 @@ describe('MatrixRoomCalendarSetupService', () => {
     expect(harness.matrixClient.getRoomStateEvent).not.toHaveBeenCalled();
     expect(harness.registry.getSnapshot).not.toHaveBeenCalled();
     expect(harness.caldav.reconcile).not.toHaveBeenCalled();
+  });
+
+  test('allows an encrypted room only with ready bot crypto and encrypted-event power', async () => {
+    const options = {
+      encryptedRoomsEnabled: true,
+      cryptoReady: true,
+      encryptionLookup: async () => ({ algorithm: 'm.megolm.v1.aes-sha2' }),
+    };
+    const ready = makeHarness(options);
+    expect((await ready.service.setup(setupRequest)).status).toBe('created');
+    const noCrypto = makeHarness({ ...options, cryptoReady: false });
+    expect((await noCrypto.service.setup(setupRequest)).status).toBe(
+      'unsupported-room',
+    );
+    expect(noCrypto.bindingStore.reserve).not.toHaveBeenCalled();
+    const failedCrypto = makeHarness(options);
+    (
+      failedCrypto.matrixClient.crypto!.isRoomEncrypted as jest.Mock
+    ).mockRejectedValue(
+      new MatrixError({ errcode: 'M_NOT_FOUND', error: 'missing' }, 404),
+    );
+    expect((await failedCrypto.service.setup(setupRequest)).status).toBe(
+      'unsupported-room',
+    );
+    expect(failedCrypto.bindingStore.reserve).not.toHaveBeenCalled();
+    const noPower = makeHarness({
+      ...options,
+      powerLevels: {
+        users: { [BOT_ID]: 50 },
+        events: { 'm.room.encrypted': 51 },
+        state_default: 50,
+      },
+    });
+    expect((await noPower.service.setup(setupRequest)).status).toBe(
+      'bot-not-ready',
+    );
+    expect(noPower.bindingStore.reserve).not.toHaveBeenCalled();
   });
 
   test.each([

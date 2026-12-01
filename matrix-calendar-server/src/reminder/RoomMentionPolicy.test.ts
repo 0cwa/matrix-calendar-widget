@@ -100,6 +100,20 @@ describe('authorizeRoomMentionScheduling', () => {
     expect(state.getRoomVersion).not.toHaveBeenCalled();
   });
 
+  it('allows encrypted scheduling only when encrypted delivery is ready', async () => {
+    state.isRoomEncrypted.mockResolvedValue(true);
+    state.canSendEncryptedRoom = jest.fn().mockResolvedValue(true);
+    await expect(
+      authorizeRoomMentionScheduling(request, state),
+    ).resolves.toEqual({ roomId, calendarId });
+    state.canSendEncryptedRoom.mockRejectedValue(
+      new Error('crypto unavailable'),
+    );
+    await expect(
+      authorizeRoomMentionScheduling(request, state),
+    ).resolves.toBeUndefined();
+  });
+
   it('denies an actor below the default app action power', async () => {
     state.getPowerLevels.mockResolvedValue({
       users: { [actorUserId]: 49 },
@@ -270,6 +284,35 @@ describe('authorizeRoomMentionDelivery', () => {
     expect(state.getJoinedRoomMembers).not.toHaveBeenCalled();
     expect(state.getPowerLevels).not.toHaveBeenCalled();
     expect(state.getRoomVersion).not.toHaveBeenCalled();
+  });
+
+  it('requires bot crypto and encrypted-event power for encrypted delivery', async () => {
+    state.isRoomEncrypted.mockResolvedValue(true);
+    state.canSendEncryptedRoom = jest.fn().mockResolvedValue(true);
+    state.getJoinedRoomMembers.mockResolvedValue([botAccountIdentity.userId]);
+    state.getPowerLevels.mockResolvedValue({
+      users: { [botAccountIdentity.userId]: 50 },
+      events: { 'm.room.message': 0, 'm.room.encrypted': 51 },
+      notifications: { room: 0 },
+    });
+    const botRequest = {
+      ...request,
+      roomCalendarPrincipalIdentity: botAccountIdentity,
+    };
+    await expect(
+      authorizeRoomMentionDelivery(botRequest, state),
+    ).resolves.toBeUndefined();
+    state.getPowerLevels.mockResolvedValue({
+      users: { [botAccountIdentity.userId]: 50 },
+      events: { 'm.room.encrypted': 50 },
+      notifications: { room: 0 },
+    });
+    await expect(
+      authorizeRoomMentionDelivery(botRequest, state),
+    ).resolves.toEqual({ roomId, calendarId });
+    await expect(
+      authorizeRoomMentionDelivery(request, state),
+    ).resolves.toBeUndefined();
   });
 
   it('accepts legacy room v3 signed integer strings with padding', async () => {

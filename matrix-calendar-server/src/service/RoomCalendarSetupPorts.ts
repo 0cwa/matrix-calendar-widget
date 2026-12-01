@@ -18,6 +18,7 @@ import type { RoomCalendarBinding } from '../model/IRoomCalendarBinding';
 
 export interface RoomCalendarSetupConfiguration {
   readonly enabled: boolean;
+  readonly encryptedRoomsEnabled?: boolean;
   readonly staticBindings: readonly RoomCalendarBinding[];
   /** Explicit federated moderator server allowlist; empty means bot server. */
   readonly allowedActorServerNames?: readonly string[];
@@ -28,6 +29,7 @@ export interface RoomCalendarSetupAuthorizationPort {
 }
 
 export interface RoomCalendarSetupMatrixPreconditionsPort {
+  readonly crypto?: { isRoomEncrypted(roomId: string): Promise<boolean> };
   getJoinedRoomMembers(roomId: string): Promise<readonly string[]>;
   getRoomState(roomId: string): Promise<unknown>;
   getRoomStateEvent(

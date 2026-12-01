@@ -32,10 +32,7 @@ import {
   normalizeMatrixPowerLevel,
 } from './MatrixCalendarAuthorization';
 import { isMatrixServerName } from './MatrixIdentifiers';
-import {
-  isRoomConfirmedUnencrypted,
-  isTrustedMatrixMissingStateError,
-} from './MatrixRoomEncryptionState';
+import { isTrustedMatrixMissingStateError } from './MatrixRoomEncryptionState';
 import { parseRoomCalendarServiceUserId } from './RoomCalendarCalDavAccess';
 import type {
   RoomCalendarSetupAuthorizationPort,
@@ -86,13 +83,39 @@ export class MatrixRoomCalendarSetupService implements RoomCalendarSetupService 
     }
     if (!isManager) return { status: 'not-authorized' };
 
-    if (
-      !(await isRoomConfirmedUnencrypted(this.matrixClient, request.roomId))
-    ) {
-      return { status: 'unsupported-room' };
+    let encryptionState: unknown;
+    let missingEncryptionState = false;
+    try {
+      encryptionState = await this.matrixClient.getRoomStateEvent(
+        request.roomId,
+        'm.room.encryption',
+        '',
+      );
+    } catch (error) {
+      if (!isTrustedMatrixMissingStateError(error))
+        return { status: 'unsupported-room' };
+      missingEncryptionState = true;
+    }
+    const encrypted = !missingEncryptionState;
+    if (encrypted) {
+      try {
+        if (
+          !encryptionState ||
+          typeof encryptionState !== 'object' ||
+          !('algorithm' in encryptionState) ||
+          encryptionState.algorithm !== 'm.megolm.v1.aes-sha2' ||
+          !this.configuration.encryptedRoomsEnabled ||
+          !this.matrixClient.crypto ||
+          !(await this.matrixClient.crypto.isRoomEncrypted(request.roomId))
+        ) {
+          return { status: 'unsupported-room' };
+        }
+      } catch {
+        return { status: 'unsupported-room' };
+      }
     }
 
-    const botStatus = await this.checkBotWritePower(request.roomId);
+    const botStatus = await this.checkBotWritePower(request.roomId, encrypted);
     if (botStatus) return { status: botStatus };
 
     let widgetPreflight: Awaited<
@@ -267,6 +290,7 @@ export class MatrixRoomCalendarSetupService implements RoomCalendarSetupService 
 
   private async checkBotWritePower(
     roomId: string,
+    encrypted: boolean,
   ): Promise<'bot-not-ready' | 'widget-power-required' | undefined> {
     let members: readonly string[];
     try {
@@ -297,7 +321,7 @@ export class MatrixRoomCalendarSetupService implements RoomCalendarSetupService 
     const canSendMessages = canSendMatrixEvent(
       powerLevels,
       this.botUserId,
-      'm.room.message',
+      encrypted ? 'm.room.encrypted' : 'm.room.message',
       false,
       roomVersion,
     );

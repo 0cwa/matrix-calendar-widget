@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { MatrixClient } from 'matrix-bot-sdk';
 import type { RoomCalendarPrincipalIdentityProvider } from '../service/RoomCalendarPrincipalIdentity';
 import { MatrixReminderTransportBase } from './MatrixAppServiceReminderTransport';
 import type { ReminderSchedulerRuntimeSource } from './RoomReminderScheduler';
@@ -22,6 +23,7 @@ export type MatrixBotAccountReminderTransportOptions = Readonly<{
   homeserverUrl: string;
   accessToken: string;
   principalIdentityProvider: RoomCalendarPrincipalIdentityProvider;
+  matrixClient?: MatrixClient;
 }>;
 
 /** Ordinary Matrix Client-Server API transport for the authenticated bot account. */
@@ -37,6 +39,7 @@ export class MatrixBotAccountReminderTransport extends MatrixReminderTransportBa
         homeserverUrl: options.homeserverUrl,
         bearerToken: options.accessToken,
         principalIdentityProvider: options.principalIdentityProvider,
+        matrixClient: options.matrixClient,
       },
       runtime,
       fetchImpl,

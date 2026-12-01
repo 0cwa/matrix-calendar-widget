@@ -25,8 +25,9 @@ normal calendar bot account is allowed; the operator can set
 list. This setup-only list does not change who can read or edit calendars.
 
 Invite the calendar bot before running setup. The bot must be able to send a
-room message and write the `im.vector.modular.widgets` state event. Setup also
-requires the room to be confirmed unencrypted. Encrypted rooms and rooms whose
+room message and write the `im.vector.modular.widgets` state event. In an
+encrypted room, setup requires a crypto-enabled bot account, confirmed SDK
+encryption readiness, and permission to send encrypted events. Rooms whose
 encryption state cannot be confirmed are unsupported.
 
 For a statically configured room, setup verifies that exact calendar
@@ -137,8 +138,9 @@ remains the fallback. Calendar-data replies stay plain text, and no reply
 quotes the original command. An encrypted room is served only when encryption
 is configured and the SDK confirms encrypted sending. Unknown encryption state
 or unavailable encryption prevents command replies and calendar-data access.
-Scheduled Matrix reminders are a separate feature and currently support only
-unencrypted rooms. Errors use fixed localized messages rather than upstream
+Scheduled Matrix reminders are a separate feature. Encrypted delivery requires
+the bot-account principal, enabled crypto, and confirmed SDK encryption readiness.
+Unknown encryption state or unavailable crypto prevents delivery. Errors use fixed localized messages rather than upstream
 exception text.
 
 The process-local command limiter can silently drop commands when its
