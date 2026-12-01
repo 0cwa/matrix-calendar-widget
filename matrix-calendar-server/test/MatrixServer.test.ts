@@ -21,7 +21,6 @@ import {
   MembershipEventContent,
 } from 'matrix-bot-sdk';
 import { PinoLogger } from 'nestjs-pino';
-import { default as pino } from 'pino';
 import { Observable } from 'rxjs';
 import { anything, instance, mock, verify, when } from 'ts-mockito';
 import { AppRuntimeContext } from '../src/AppRuntimeContext';
@@ -47,6 +46,7 @@ describe('MatrixServer suite', () => {
   let matrixClientMock: MatrixClient;
   let matrixClient: MatrixClient;
   let matrixServer: MatrixServer;
+  let pinoLogger: PinoLogger;
 
   const sender = '@bot:matrix.org';
   const roomId = '!a1';
@@ -78,15 +78,17 @@ describe('MatrixServer suite', () => {
       ...appConfiguration,
       matrix_server_event_max_age_minutes,
     };
-    // @ts-expect-error: root is readonly field, but this is the place where
-    // it's set actually
-    PinoLogger.root = pino();
+    pinoLogger = new PinoLogger({
+      pinoHttp: { level: 'silent', redact: ['matrix_event.content'] },
+    });
     matrixServer = new MatrixServer(
       appRuntimeContext,
       matrixClient,
       reactionClient,
       roomMessageService,
       appConfiguration,
+      undefined,
+      pinoLogger,
     );
   });
 
@@ -269,9 +271,12 @@ describe('MatrixServer suite', () => {
     await matrixServer.onModuleInit();
 
     let count = 0;
-    const handler: MessageHandler = (): Promise<Observable<any>> => {
+    const handler: MessageHandler = async () => {
+      await Promise.resolve();
+      expect(pinoLogger.logger.bindings()).toMatchObject({
+        matrix_event: { event_id: 'event_id1', content: '[Redacted]' },
+      });
       count += 1;
-      return Promise.resolve(undefined as any);
     };
 
     const pattern = matrixPattern.roomEvent(StateEventName.M_ROOM_MEMBER_EVENT);
@@ -302,6 +307,7 @@ describe('MatrixServer suite', () => {
     };
     await matrixServer.processEvent(pattern.botEventType, roomId, roomEvent2);
     expect(count).toBe(1);
+    expect(pinoLogger.logger.bindings()).not.toHaveProperty('matrix_event');
 
     const handler1: MessageHandler = (): Promise<Observable<any>> => {
       throw new Error();
