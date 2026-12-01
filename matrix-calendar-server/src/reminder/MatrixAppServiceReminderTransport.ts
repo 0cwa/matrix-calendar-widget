@@ -376,6 +376,7 @@ export class MatrixReminderTransportBase
     }
     let guardedCrypto: AppserviceCryptoRuntime | undefined;
     let cryptoSettled = true;
+    let encryptionSettled: Promise<void> | undefined;
     let putStarted = false;
     try {
       let sendToken = this.options.bearerToken;
@@ -435,6 +436,10 @@ export class MatrixReminderTransportBase
               .finally(() => {
                 cryptoSettled = true;
               });
+            encryptionSettled = encryption.then(
+              () => undefined,
+              () => undefined,
+            );
             content = await resolveWithAbort(encryption, signal);
             sendToken = client.accessToken;
             sendAsDevice = true;
@@ -521,11 +526,20 @@ export class MatrixReminderTransportBase
       }
       return 'sent';
     } finally {
-      if (guardedCrypto && !putStarted && cryptoSettled) {
-        try {
-          await guardedCrypto.finishSend();
-        } catch {
-          /* Retain the fence if ownership was lost. */
+      if (guardedCrypto && !putStarted) {
+        const runtime = guardedCrypto;
+        if (cryptoSettled) {
+          try {
+            await runtime.finishSend();
+          } catch {
+            /* Retain the fence if ownership was lost. */
+          }
+        } else if (encryptionSettled) {
+          void encryptionSettled
+            .then(() => runtime.finishSend())
+            .catch(() => {
+              /* Retain the fence if ownership was lost. */
+            });
         }
       }
     }

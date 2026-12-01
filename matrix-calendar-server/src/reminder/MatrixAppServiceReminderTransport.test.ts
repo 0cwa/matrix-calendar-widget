@@ -736,6 +736,64 @@ describe('MatrixAppServiceReminderTransport', () => {
     ).rejects.toThrow();
     expect(deniedFetch).toHaveBeenCalledTimes(6);
     expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(4);
+
+    const cancelDuringEncryption = async (loseOwner: boolean) => {
+      let resolveEncryption!: (value: {
+        algorithm: string;
+        ciphertext: string;
+      }) => void;
+      let started!: () => void;
+      const active = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      encrypt.mockImplementationOnce(() => {
+        started();
+        return new Promise((resolve) => {
+          resolveEncryption = resolve;
+        });
+      });
+      if (loseOwner)
+        (appserviceCrypto.finishSend as jest.Mock).mockRejectedValueOnce(
+          new Error('owner lost'),
+        );
+      const fetch = makeFetch();
+      const transport = new MatrixAppServiceReminderTransport(
+        {
+          homeserverUrl: 'https://matrix.example.test',
+          applicationServiceToken: token,
+          applicationServiceSenderUserId: senderUserId,
+          principalIdentityProvider,
+          appserviceCrypto,
+        },
+        createRuntime(),
+        fetch,
+      );
+      const controller = new AbortController();
+      const send = transport.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        controller.signal,
+        async () => true,
+      );
+      await active;
+      controller.abort();
+      await expect(send).rejects.toThrow();
+      const beforeFinish = (appserviceCrypto.finishSend as jest.Mock).mock.calls
+        .length;
+      resolveEncryption({
+        algorithm: 'm.megolm.v1.aes-sha2',
+        ciphertext: 'ciphertext',
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(
+        beforeFinish + 1,
+      );
+      expect(fetch).toHaveBeenCalledTimes(6);
+    };
+    await cancelDuringEncryption(false);
+    await cancelDuringEncryption(true);
   });
 
   it('does not send to encrypted rooms, changed bindings, or a different runtime identity', async () => {
