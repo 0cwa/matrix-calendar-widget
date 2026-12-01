@@ -33,8 +33,6 @@ import {
   MembershipEvent,
 } from 'matrix-bot-sdk';
 import { PinoLogger } from 'nestjs-pino';
-import { Store, storage } from 'nestjs-pino/storage';
-import * as pino from 'pino';
 import { Observable, lastValueFrom } from 'rxjs';
 import { AppRuntimeContext } from '../AppRuntimeContext';
 import { IAppConfiguration } from '../IAppConfiguration';
@@ -96,8 +94,6 @@ export class MatrixServer
     return this.matrixClient as unknown as T;
   }
 
-  private pinoLoggerRoot: pino.Logger = undefined as unknown as pino.Logger;
-
   private readonly botEventTypes = Object.values(BotEventType);
 
   private subscribers: ISubscriber[] = [];
@@ -119,6 +115,7 @@ export class MatrixServer
     @Inject(ModuleProviderToken.APP_CONFIGURATION)
     private appConfig: IAppConfiguration,
     private controlRoomMigrationService?: ControlRoomMigrationService,
+    private pinoLogger?: PinoLogger,
   ) {
     super();
   }
@@ -131,8 +128,6 @@ export class MatrixServer
         'pino logger root is undefined, make sure nestjs-pino LoggerModule is configured',
       );
     }
-    this.pinoLoggerRoot = PinoLogger.root;
-
     const _filter = {
       event_fields: [],
       account_data: {
@@ -367,17 +362,18 @@ export class MatrixServer
     const pattern = this.normalizePattern(botPattern);
     const handler = this.getHandlerByPattern(pattern);
 
-    const childLogger = this.pinoLoggerRoot.child({ matrix_event: event });
-
     if (!handler) {
       this.logger.verbose(`handler not found for ${pattern}`);
     } else {
       const args = this.extractHandlerArguments(botEventType, roomId, event);
+      const handlerResult = this.pinoLogger
+        ? this.pinoLogger.runInContext(() => handler(args.data, args.context), {
+            bindings: { matrix_event: event },
+          })
+        : handler(args.data, args.context);
       const result: Observable<any> = this.transformToObservable(
         // execute handler, exceptions are handled by nest exception filter
-        await storage.run(new Store(childLogger), () =>
-          handler(args.data, args.context),
-        ),
+        await handlerResult,
       );
       await lastValueFrom(result);
       if (this.eventIsRegisteredByBot(botEventType, event)) {
