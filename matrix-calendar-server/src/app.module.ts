@@ -524,9 +524,7 @@ const i18nFactory: FactoryProvider<void> = {
         new MatrixRoomCalendarSetupService(
           {
             enabled: appConfig.room_calendar_setup_enabled,
-            encryptedRoomsEnabled:
-              appConfig.enable_crypto &&
-              appConfig.room_calendar_principal_mode === 'bot-account',
+            encryptedRoomsEnabled: appConfig.enable_crypto,
             staticBindings: appConfig.room_calendar_bindings,
             allowedActorServerNames:
               appConfig.room_calendar_setup_allowed_actor_server_names,

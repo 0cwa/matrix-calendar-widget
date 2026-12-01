@@ -27,7 +27,8 @@ list. This setup-only list does not change who can read or edit calendars.
 Invite the calendar bot before running setup. The bot must be able to send a
 room message and write the `im.vector.modular.widgets` state event. In an
 encrypted room, setup requires a crypto-enabled bot account, confirmed SDK
-encryption readiness, and permission to send encrypted events. Rooms whose
+encryption readiness, and permission to send encrypted events. This applies with
+either room-calendar principal mode; the command bot sends the setup reply. Rooms whose
 encryption state cannot be confirmed are unsupported.
 
 For a statically configured room, setup verifies that exact calendar
@@ -57,7 +58,7 @@ sender membership and power requirements.
 | Setup is disabled or unavailable       | Ask the server operator to check the setup gate, binding store, and widget URL.                         |
 | Not authorized                         | Confirm the sender is joined, has calendar-manage permission, and is from an allowed Matrix server.     |
 | Bot not ready or widget power required | Invite the bot and grant the room power needed to send messages and write widget state.                 |
-| Unsupported room                       | Setup supports only a room confirmed to be unencrypted.                                                 |
+| Unsupported room                       | Room encryption state is unknown, or encrypted sending is unavailable.                                  |
 | Pending                                | Retry `!calendar setup` later; a pending collection is not available to calendar consumers.             |
 | Widget pending                         | The verified calendar remains available under the ordinary access gates; retry setup to add the widget. |
 | Conflict or capacity reached           | Ask an administrator to inspect the existing room/widget state or configured binding limit.             |
