@@ -31,8 +31,11 @@ import {
   createEntityAdapter,
   createSelector,
 } from '@reduxjs/toolkit';
-import { QueryActionCreatorResult } from '@reduxjs/toolkit/dist/query/core/buildInitiate';
-import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query/react';
+import {
+  QueryActionCreatorResult,
+  createApi,
+  fakeBaseQuery,
+} from '@reduxjs/toolkit/query/react';
 import { xor } from 'lodash';
 import { Symbols } from 'matrix-widget-api';
 import { bufferTime, filter } from 'rxjs/operators';
@@ -74,60 +77,72 @@ import {
 } from './types';
 
 const roomChildEventEntityAdapter = createEntityAdapter<
-  StateEvent<SpaceChildEvent>
+  StateEvent<SpaceChildEvent>,
+  string
 >({
   selectId: (event) => `${event.room_id}_${event.state_key}`,
 });
 
 const roomParentEventEntityAdapter = createEntityAdapter<
-  StateEvent<SpaceParentEvent>
+  StateEvent<SpaceParentEvent>,
+  string
 >({
   selectId: (event) => event.room_id,
 });
 
 const roomCreateEventEntityAdapter = createEntityAdapter<
-  StateEvent<StateEventCreateContent>
+  StateEvent<StateEventCreateContent>,
+  string
 >({
   selectId: (event) => event.room_id,
 });
 
 const roomTombstoneEventEntityAdapter = createEntityAdapter<
-  StateEvent<RoomTombstoneEvent>
+  StateEvent<RoomTombstoneEvent>,
+  string
 >({
   selectId: (event) => event.room_id,
 });
 
 const roomNameEventEntityAdapter = createEntityAdapter<
-  StateEvent<RoomNameEvent>
+  StateEvent<RoomNameEvent>,
+  string
 >({
   selectId: (event) => event.room_id,
 });
 
 const roomPowerLevelsEventEntityAdapter = createEntityAdapter<
-  StateEvent<PowerLevelsStateEvent>
+  StateEvent<PowerLevelsStateEvent>,
+  string
 >({
   selectId: (event) => event.room_id,
 });
 
 const roomTopicEventEntityAdapter = createEntityAdapter<
-  StateEvent<RoomTopicEvent>
+  StateEvent<RoomTopicEvent>,
+  string
 >({
   selectId: (event) => event.room_id,
 });
 
 const nordeckMeetingMetadataEventEntityAdapter = createEntityAdapter<
-  StateEvent<NordeckMeetingMetadataEvent>
+  StateEvent<NordeckMeetingMetadataEvent>,
+  string
 >({
   selectId: (event) => event.room_id,
 });
 
 const roomMemberEventEntityAdapter = createEntityAdapter<
-  StateEvent<RoomMemberStateEventContent>
+  StateEvent<RoomMemberStateEventContent>,
+  string
 >({
   selectId: (event) => `${event.room_id}_${event.state_key}`,
 });
 
-const widgetEventEntityAdapter = createEntityAdapter<StateEvent<WidgetsEvent>>({
+const widgetEventEntityAdapter = createEntityAdapter<
+  StateEvent<WidgetsEvent>,
+  string
+>({
   selectId: (event) => `${event.room_id}_${event.state_key}`,
 });
 
@@ -476,7 +491,7 @@ export const meetingsApi = createApi({
     }),
 
     getRoomChildEvents: builder.query<
-      EntityState<StateEvent<SpaceChildEvent>>,
+      EntityState<StateEvent<SpaceChildEvent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -544,7 +559,7 @@ export const meetingsApi = createApi({
     }),
 
     getRoomParentEvents: builder.query<
-      EntityState<StateEvent<SpaceParentEvent>>,
+      EntityState<StateEvent<SpaceParentEvent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -612,7 +627,7 @@ export const meetingsApi = createApi({
     }),
 
     getRoomCreateEvents: builder.query<
-      EntityState<StateEvent<StateEventCreateContent>>,
+      EntityState<StateEvent<StateEventCreateContent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -661,7 +676,7 @@ export const meetingsApi = createApi({
     }),
 
     getRoomTombstoneEvents: builder.query<
-      EntityState<StateEvent<RoomTombstoneEvent>>,
+      EntityState<StateEvent<RoomTombstoneEvent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -711,7 +726,7 @@ export const meetingsApi = createApi({
     }),
 
     getRoomNameEvents: builder.query<
-      EntityState<StateEvent<RoomNameEvent>>,
+      EntityState<StateEvent<RoomNameEvent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -761,7 +776,7 @@ export const meetingsApi = createApi({
     }),
 
     getRoomPowerLevelsEvents: builder.query<
-      EntityState<StateEvent<PowerLevelsStateEvent>>,
+      EntityState<StateEvent<PowerLevelsStateEvent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -811,7 +826,7 @@ export const meetingsApi = createApi({
     }),
 
     getRoomTopicEvents: builder.query<
-      EntityState<StateEvent<RoomTopicEvent>>,
+      EntityState<StateEvent<RoomTopicEvent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -861,7 +876,7 @@ export const meetingsApi = createApi({
     }),
 
     getNordeckMeetingMetadataEvents: builder.query<
-      EntityState<StateEvent<NordeckMeetingMetadataEvent>>,
+      EntityState<StateEvent<NordeckMeetingMetadataEvent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -916,7 +931,7 @@ export const meetingsApi = createApi({
     }),
 
     getRoomMembers: builder.query<
-      EntityState<StateEvent<RoomMemberStateEventContent>>,
+      EntityState<StateEvent<RoomMemberStateEventContent>, string>,
       void
     >({
       queryFn: async (_, { extra }) => {
@@ -988,7 +1003,10 @@ export const meetingsApi = createApi({
       },
     }),
 
-    getRoomWidgets: builder.query<EntityState<StateEvent<WidgetsEvent>>, void>({
+    getRoomWidgets: builder.query<
+      EntityState<StateEvent<WidgetsEvent>, string>,
+      void
+    >({
       queryFn: async (_, { extra }) => {
         const { widgetApi } = extra as ThunkExtraArgument;
 
