@@ -102,13 +102,12 @@ describe('authorizeRoomMentionScheduling', () => {
 
   it('allows encrypted scheduling only when encrypted delivery is ready', async () => {
     state.isRoomEncrypted.mockResolvedValue(true);
-    state.canSendEncryptedRoom = jest.fn().mockResolvedValue(true);
+    const canSendEncryptedRoom = jest.fn().mockResolvedValue(true);
+    state.canSendEncryptedRoom = canSendEncryptedRoom;
     await expect(
       authorizeRoomMentionScheduling(request, state),
     ).resolves.toEqual({ roomId, calendarId });
-    state.canSendEncryptedRoom.mockRejectedValue(
-      new Error('crypto unavailable'),
-    );
+    canSendEncryptedRoom.mockRejectedValue(new Error('crypto unavailable'));
     await expect(
       authorizeRoomMentionScheduling(request, state),
     ).resolves.toBeUndefined();
