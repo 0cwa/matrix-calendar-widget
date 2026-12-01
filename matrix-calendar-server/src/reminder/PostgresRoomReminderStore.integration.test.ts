@@ -572,7 +572,7 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
     ).toBe(true);
   });
 
-  it('serializes competing event-type reservations and quarantines ambiguous legacy claims', async () => {
+  it('serializes competing event-type reservations', async () => {
     const identity = {
       roomId,
       calendarId,
@@ -596,25 +596,58 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
     ]);
     expect(choices.filter(Boolean)).toHaveLength(1);
     await store.releaseDeliveryClaim(claim.deliveryKey, claim.claimToken);
+  });
+
+  it('pins pending and claimed v4 deliveries to their original plaintext endpoint', async () => {
+    const identity = {
+      roomId,
+      calendarId,
+      eventUid: 'legacy-pending',
+      recurrenceId: null,
+      alarmUid: 'alarm-uid',
+      triggerOrdinal: 0,
+    };
+    const claimedIdentity = { ...identity, eventUid: 'legacy-claimed' };
+    const pending = (await store.claimDelivery(identity, 60_000))!;
+    const claimed = (await store.claimDelivery(claimedIdentity, 60_000))!;
+    await store.releaseDeliveryClaim(pending.deliveryKey, pending.claimToken);
     await sql`ALTER TABLE matrix_calendar.reminder_deliveries DROP COLUMN attempted_event_type`;
     await sql`DELETE FROM matrix_calendar.schema_migrations WHERE version = 5`;
     await store.migrate();
-    const retry = (await store.claimDelivery(identity, 60_000))!;
+    const pendingRetry = (await store.claimDelivery(identity, 60_000))!;
     expect(
       await store.reserveDeliveryEventType(
-        retry.deliveryKey,
-        retry.claimToken,
-        'm.room.message',
-      ),
-    ).toBe(false);
-    expect(
-      await store.reserveDeliveryEventType(
-        retry.deliveryKey,
-        retry.claimToken,
+        pendingRetry.deliveryKey,
+        pendingRetry.claimToken,
         'm.room.encrypted',
       ),
     ).toBe(false);
-    await store.releaseDeliveryClaim(retry.deliveryKey, retry.claimToken);
+    expect(
+      await store.reserveDeliveryEventType(
+        pendingRetry.deliveryKey,
+        pendingRetry.claimToken,
+        'm.room.message',
+      ),
+    ).toBe(true);
+    expect(
+      await store.reserveDeliveryEventType(
+        claimed.deliveryKey,
+        claimed.claimToken,
+        'm.room.encrypted',
+      ),
+    ).toBe(false);
+    expect(
+      await store.reserveDeliveryEventType(
+        claimed.deliveryKey,
+        claimed.claimToken,
+        'm.room.message',
+      ),
+    ).toBe(true);
+    await store.releaseDeliveryClaim(
+      pendingRetry.deliveryKey,
+      pendingRetry.claimToken,
+    );
+    await store.releaseDeliveryClaim(claimed.deliveryKey, claimed.claimToken);
   });
 
   it('allows a stale lease to be reclaimed and rejects updates from the prior worker', async () => {

@@ -186,9 +186,9 @@ const reminderStoreMigrations = [
     sql: `
       ALTER TABLE matrix_calendar.reminder_deliveries
         ADD COLUMN attempted_event_type text
-        CHECK (attempted_event_type IN ('m.room.message', 'm.room.encrypted', 'unknown'));
+        CHECK (attempted_event_type IN ('m.room.message', 'm.room.encrypted'));
       UPDATE matrix_calendar.reminder_deliveries
-        SET attempted_event_type = 'unknown'
+        SET attempted_event_type = 'm.room.message'
         WHERE state IN ('pending', 'claimed');
     `,
   },
