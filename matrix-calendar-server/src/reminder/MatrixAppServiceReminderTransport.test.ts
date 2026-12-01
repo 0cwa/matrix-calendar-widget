@@ -300,6 +300,7 @@ describe('MatrixAppServiceReminderTransport', () => {
       },
       transactionId,
       controller.signal,
+      async () => true,
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(6);
@@ -375,6 +376,7 @@ describe('MatrixAppServiceReminderTransport', () => {
         message,
         `mcal-reminder-${'d'.repeat(64)}`,
         new AbortController().signal,
+        async () => true,
       ),
     ).resolves.toBe('sent');
 
@@ -423,6 +425,7 @@ describe('MatrixAppServiceReminderTransport', () => {
         buildUserMentionMessage('Reminder', ['@former:example.test']),
         `mcal-reminder-${'e'.repeat(64)}`,
         new AbortController().signal,
+        async () => true,
       ),
     ).resolves.toBe('no-current-recipients');
 
@@ -485,6 +488,7 @@ describe('MatrixAppServiceReminderTransport', () => {
       message,
       `mcal-reminder-${'c'.repeat(64)}`,
       new AbortController().signal,
+      async () => true,
     );
 
     const basePath = `/_matrix/client/v3/rooms/${encodeURIComponent(domainlessRoomId)}`;

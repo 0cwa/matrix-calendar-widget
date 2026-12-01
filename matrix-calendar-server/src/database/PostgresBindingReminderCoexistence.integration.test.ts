@@ -228,7 +228,7 @@ async function expectBothSchemasOwnedByRole(
     ORDER BY schema
   `;
   expect(versions).toEqual([
-    { schema: 'matrix_calendar', version: 4, version_count: 4 },
+    { schema: 'matrix_calendar', version: 5, version_count: 5 },
     { schema: 'matrix_calendar_bindings', version: 1, version_count: 1 },
   ]);
 }
@@ -275,7 +275,7 @@ async function expectAllStoreSchemasOwnedByRole(
     ORDER BY schema
   `;
   expect(versions).toEqual([
-    { schema: 'matrix_calendar', version: 4, version_count: 4 },
+    { schema: 'matrix_calendar', version: 5, version_count: 5 },
     { schema: 'matrix_calendar_bindings', version: 1, version_count: 1 },
     {
       schema: 'matrix_calendar_private_clients',

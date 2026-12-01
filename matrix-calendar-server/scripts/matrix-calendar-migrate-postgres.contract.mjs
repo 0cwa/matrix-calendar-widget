@@ -39,7 +39,7 @@ const stores = Object.freeze({
     url: 'MATRIX_CALENDAR_REMINDER_DATABASE_URL',
     tls: 'MATRIX_CALENDAR_REMINDER_DATABASE_TLS_MODE',
     schema: 'matrix_calendar',
-    version: 4,
+    version: 5,
   },
   bindings: {
     url: 'MATRIX_CALENDAR_BINDING_DATABASE_URL',

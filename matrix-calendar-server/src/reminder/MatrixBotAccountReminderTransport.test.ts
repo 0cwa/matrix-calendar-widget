@@ -174,6 +174,7 @@ describe('MatrixBotAccountReminderTransport', () => {
       message,
       transactionId,
       new AbortController().signal,
+      async () => true,
     );
 
     expect(runtime.getCurrentConfiguration).toHaveBeenCalledTimes(1);
@@ -240,6 +241,7 @@ describe('MatrixBotAccountReminderTransport', () => {
         message,
         transactionId,
         new AbortController().signal,
+        async () => true,
       ),
     ).resolves.toBe('sent');
     expect(encryptRoomEvent).toHaveBeenCalledWith(
@@ -274,10 +276,71 @@ describe('MatrixBotAccountReminderTransport', () => {
         message,
         transactionId,
         new AbortController().signal,
+        async () => true,
       ),
     ).rejects.toEqual(new MatrixReminderTransportError('request-failed'));
     expect(
       failedFetch.mock.calls.every(([, request]) => request?.method !== 'PUT'),
+    ).toBe(true);
+  });
+
+  it('denies a send when encryption changes after the power check', async () => {
+    const fetchMock = createFetchMock()
+      .mockResolvedValueOnce(json({ errcode: 'M_NOT_FOUND' }, 404))
+      .mockResolvedValueOnce(json({ joined: { [botIdentity.userId]: {} } }))
+      .mockResolvedValueOnce(
+        json({
+          users: { [botIdentity.userId]: 100 },
+          events: { 'm.room.message': 0, 'm.room.encrypted': 101 },
+          notifications: { room: 0 },
+        }),
+      )
+      .mockResolvedValueOnce(json({ room_version: '10' }))
+      .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }));
+    await expect(
+      createTransport(fetchMock).sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toEqual(new MatrixReminderTransportError('authorization-denied'));
+    expect(
+      fetchMock.mock.calls.every(([, request]) => request?.method !== 'PUT'),
+    ).toBe(true);
+  });
+
+  it('does not PUT when the durable delivery type conflicts with this send', async () => {
+    const fetchMock = createFetchMock()
+      .mockResolvedValueOnce(json({ errcode: 'M_NOT_FOUND' }, 404))
+      .mockResolvedValueOnce(json({ joined: { [botIdentity.userId]: {} } }))
+      .mockResolvedValueOnce(
+        json({
+          users: { [botIdentity.userId]: 100 },
+          notifications: { room: 0 },
+        }),
+      )
+      .mockResolvedValueOnce(json({ room_version: '10' }))
+      .mockResolvedValueOnce(json({ errcode: 'M_NOT_FOUND' }, 404));
+    const reserve = jest.fn().mockResolvedValue(false);
+    await expect(
+      createTransport(fetchMock).sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        reserve,
+      ),
+    ).rejects.toEqual(new MatrixReminderTransportError('authorization-denied'));
+    expect(reserve).toHaveBeenCalledWith(
+      'm.room.message',
+      expect.any(AbortSignal),
+    );
+    expect(
+      fetchMock.mock.calls.every(([, request]) => request?.method !== 'PUT'),
     ).toBe(true);
   });
 
@@ -349,6 +412,7 @@ describe('MatrixBotAccountReminderTransport', () => {
         message,
         transactionId,
         new AbortController().signal,
+        async () => true,
       ),
     ).rejects.toEqual(new MatrixReminderTransportError('authorization-denied'));
     expect(fetchMock).not.toHaveBeenCalled();

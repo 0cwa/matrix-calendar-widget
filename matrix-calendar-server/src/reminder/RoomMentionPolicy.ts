@@ -183,6 +183,16 @@ export async function authorizeRoomMentionDelivery(
   state: RoomMentionMatrixState,
   signal?: AbortSignal,
 ): Promise<RoomCalendarBinding | undefined> {
+  return (
+    await authorizeRoomMentionDeliveryWithEncryption(request, state, signal)
+  )?.binding;
+}
+
+export async function authorizeRoomMentionDeliveryWithEncryption(
+  request: RoomMentionDeliveryRequest,
+  state: RoomMentionMatrixState,
+  signal?: AbortSignal,
+): Promise<{ binding: RoomCalendarBinding; encrypted: boolean } | undefined> {
   const identity = request.roomCalendarPrincipalIdentity;
   if (
     signal?.aborted ||
@@ -254,7 +264,7 @@ export async function authorizeRoomMentionDelivery(
       return undefined;
     }
 
-    return binding;
+    return { binding, encrypted };
   } catch {
     return undefined;
   }

@@ -140,7 +140,11 @@ is configured and the SDK confirms encrypted sending. Unknown encryption state
 or unavailable encryption prevents command replies and calendar-data access.
 Scheduled Matrix reminders are a separate feature. Encrypted delivery requires
 the bot-account principal, enabled crypto, and confirmed SDK encryption readiness.
-Unknown encryption state or unavailable crypto prevents delivery. Errors use fixed localized messages rather than upstream
+Unknown encryption state or unavailable crypto prevents delivery. Pause reminder delivery
+while enabling room encryption: a state change after the last check can race a plaintext
+send. The event type is stored before each send so retries cannot switch Matrix
+endpoints. After the store upgrade, pending deliveries from the previous version
+are held because their earlier send outcome is unknown. Errors use fixed localized messages rather than upstream
 exception text.
 
 The process-local command limiter can silently drop commands when its

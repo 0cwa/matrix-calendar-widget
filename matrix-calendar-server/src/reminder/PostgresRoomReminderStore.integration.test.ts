@@ -281,7 +281,13 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
       await sql<{ version: number }[]>`
         SELECT version FROM matrix_calendar.schema_migrations ORDER BY version
       `,
-    ).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }]);
+    ).toEqual([
+      { version: 1 },
+      { version: 2 },
+      { version: 3 },
+      { version: 4 },
+      { version: 5 },
+    ]);
     await store.deleteConfiguration(legacy);
   });
 
@@ -512,6 +518,103 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
       ).toBe(true);
       expect(await store.claimDelivery(identity, 60_000)).toBeUndefined();
     }
+  });
+
+  it('pins the Matrix event type across retries and rejects stale claims', async () => {
+    const identity = {
+      roomId,
+      calendarId,
+      eventUid: 'event-type-retry',
+      recurrenceId: null,
+      alarmUid: 'alarm-uid',
+      triggerOrdinal: 0,
+    };
+    const first = (await store.claimDelivery(identity, 60_000))!;
+    // A failure before reserving a type leaves the next attempt free to choose.
+    expect(
+      await store.releaseDeliveryClaim(first.deliveryKey, first.claimToken),
+    ).toBe(true);
+    const second = (await store.claimDelivery(identity, 60_000))!;
+    expect(
+      await store.reserveDeliveryEventType(
+        first.deliveryKey,
+        first.claimToken,
+        'm.room.message',
+      ),
+    ).toBe(false);
+    expect(
+      await store.reserveDeliveryEventType(
+        second.deliveryKey,
+        second.claimToken,
+        'm.room.message',
+      ),
+    ).toBe(true);
+    expect(
+      await store.releaseDeliveryClaim(second.deliveryKey, second.claimToken),
+    ).toBe(true);
+    const third = (await store.claimDelivery(identity, 60_000))!;
+    expect(
+      await store.reserveDeliveryEventType(
+        third.deliveryKey,
+        third.claimToken,
+        'm.room.encrypted',
+      ),
+    ).toBe(false);
+    expect(
+      await store.reserveDeliveryEventType(
+        third.deliveryKey,
+        third.claimToken,
+        'm.room.message',
+      ),
+    ).toBe(true);
+    expect(
+      await store.markDeliverySent(third.deliveryKey, third.claimToken),
+    ).toBe(true);
+  });
+
+  it('serializes competing event-type reservations and quarantines ambiguous legacy claims', async () => {
+    const identity = {
+      roomId,
+      calendarId,
+      eventUid: 'event-type-race',
+      recurrenceId: null,
+      alarmUid: 'alarm-uid',
+      triggerOrdinal: 0,
+    };
+    const claim = (await store.claimDelivery(identity, 60_000))!;
+    const choices = await Promise.all([
+      store.reserveDeliveryEventType(
+        claim.deliveryKey,
+        claim.claimToken,
+        'm.room.message',
+      ),
+      store.reserveDeliveryEventType(
+        claim.deliveryKey,
+        claim.claimToken,
+        'm.room.encrypted',
+      ),
+    ]);
+    expect(choices.filter(Boolean)).toHaveLength(1);
+    await store.releaseDeliveryClaim(claim.deliveryKey, claim.claimToken);
+    await sql`ALTER TABLE matrix_calendar.reminder_deliveries DROP COLUMN attempted_event_type`;
+    await sql`DELETE FROM matrix_calendar.schema_migrations WHERE version = 5`;
+    await store.migrate();
+    const retry = (await store.claimDelivery(identity, 60_000))!;
+    expect(
+      await store.reserveDeliveryEventType(
+        retry.deliveryKey,
+        retry.claimToken,
+        'm.room.message',
+      ),
+    ).toBe(false);
+    expect(
+      await store.reserveDeliveryEventType(
+        retry.deliveryKey,
+        retry.claimToken,
+        'm.room.encrypted',
+      ),
+    ).toBe(false);
+    await store.releaseDeliveryClaim(retry.deliveryKey, retry.claimToken);
   });
 
   it('allows a stale lease to be reclaimed and rejects updates from the prior worker', async () => {

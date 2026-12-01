@@ -26,7 +26,7 @@ import {
   type RoomMentionMessage,
 } from './RoomMentionMessage';
 import {
-  authorizeRoomMentionDelivery,
+  authorizeRoomMentionDeliveryWithEncryption,
   normalizeRoomMentionDisplayName,
   RoomMentionMatrixState,
   RoomMentionPowerLevels,
@@ -36,7 +36,10 @@ import type {
   ReminderSchedulerRuntimeSource,
   RoomReminderSchedulerSender,
 } from './RoomReminderScheduler';
-import type { ReminderDeliverySendResult } from './RoomReminderStore';
+import type {
+  ReminderDeliveryEventType,
+  ReminderDeliverySendResult,
+} from './RoomReminderStore';
 
 const MAX_MATRIX_STATE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_MATRIX_SEND_RESPONSE_BYTES = 16 * 1024;
@@ -298,6 +301,10 @@ export class MatrixReminderTransportBase
     message: RoomMentionMessage,
     transactionId: string,
     signal: AbortSignal,
+    reserveEventType?: (
+      eventType: ReminderDeliveryEventType,
+      signal: AbortSignal,
+    ) => Promise<boolean>,
   ): Promise<ReminderDeliverySendResult> {
     throwIfAborted(signal);
     validateMessage(message);
@@ -317,7 +324,7 @@ export class MatrixReminderTransportBase
     }
     const mentionMetadata = message.content['m.mentions'];
     const mentionTarget = 'room' in mentionMetadata ? 'room' : 'users';
-    const binding = await authorizeRoomMentionDelivery(
+    const authorization = await authorizeRoomMentionDeliveryWithEncryption(
       {
         roomId,
         calendarId,
@@ -328,7 +335,7 @@ export class MatrixReminderTransportBase
       this,
       signal,
     );
-    if (!binding)
+    if (!authorization)
       throw new MatrixReminderTransportError('authorization-denied');
 
     let outboundMessage = message;
@@ -348,7 +355,10 @@ export class MatrixReminderTransportBase
 
     throwIfAborted(signal);
     const encrypted = await this.isRoomEncrypted(roomId, signal);
-    let eventType = 'm.room.message';
+    if (encrypted !== authorization.encrypted) {
+      throw new MatrixReminderTransportError('authorization-denied');
+    }
+    let eventType: ReminderDeliveryEventType = 'm.room.message';
     let content: unknown = outboundMessage.content;
     if (encrypted) {
       if (
@@ -372,6 +382,10 @@ export class MatrixReminderTransportBase
         throw new MatrixReminderTransportError('request-failed');
       }
       eventType = 'm.room.encrypted';
+    }
+    throwIfAborted(signal);
+    if (!reserveEventType || !(await reserveEventType(eventType, signal))) {
+      throw new MatrixReminderTransportError('authorization-denied');
     }
     throwIfAborted(signal);
     const url = this.clientUrl(

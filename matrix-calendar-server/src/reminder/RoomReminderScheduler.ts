@@ -31,6 +31,7 @@ import {
   createReminderDeliveryKey,
   ReminderConfigurationCursor,
   ReminderDeliveryClaim,
+  ReminderDeliveryEventType,
   ReminderDeliverySendResult,
   ReminderFiringIdentity,
   RoomReminderConfiguration,
@@ -148,6 +149,10 @@ export interface RoomReminderSchedulerSender {
     message: RoomMentionMessage,
     transactionId: string,
     signal: AbortSignal,
+    reserveEventType: (
+      eventType: ReminderDeliveryEventType,
+      signal: AbortSignal,
+    ) => Promise<boolean>,
   ): Promise<ReminderDeliverySendResult | void>;
 }
 
@@ -721,8 +726,8 @@ export class RoomReminderScheduler {
       }
 
       // This second revision read is the last config linearization point. A
-      // later update can race the Matrix PUT, but reuses the same durable
-      // firing identity and therefore cannot create a second notification.
+      // later update can race the Matrix PUT. The persisted event type and
+      // stable transaction ID keep retries on the same Matrix endpoint.
       const finalConfiguration = await this.runPostClaimOperation(
         workDeadline,
         (signal) =>
@@ -754,6 +759,13 @@ export class RoomReminderScheduler {
             message,
             `mcal-reminder-${claim.deliveryKey}`,
             signal,
+            (eventType, reservationSignal) =>
+              this.dependencies.store.reserveDeliveryEventType(
+                claim.deliveryKey,
+                claim.claimToken,
+                eventType,
+                reservationSignal,
+              ),
           ),
         signal,
       );

@@ -146,7 +146,10 @@ the default-off `ROOM_CALENDAR_REMINDER_DELIVERY_ENABLED` gate. The separate
 settings API gate is `MATRIX_CALENDAR_REMINDER_CONFIGURATION_ENABLED`. Native
 scheduled delivery checks current room state and mention permission before sending.
 Encrypted delivery requires a crypto-enabled bot-account principal and SDK-confirmed
-encryption; unknown state or unavailable crypto denies delivery. Source contracts do not establish a production database endpoint's readiness. See [app.module.ts](../matrix-calendar-server/src/app.module.ts),
+encryption; unknown state or unavailable crypto denies delivery. Matrix does not make a
+plaintext send atomic with enabling encryption: if encryption is enabled after the final
+state check, a plaintext reminder can still reach the room. Operators must pause reminder
+delivery while changing a room to encrypted. Source contracts do not establish a production database endpoint's readiness. See [app.module.ts](../matrix-calendar-server/src/app.module.ts),
 [ReminderDatabaseConnection.ts](../matrix-calendar-server/src/reminder/ReminderDatabaseConnection.ts),
 [ADR019](./adrs/adr019-postgresql-reminder-sidecar-store.md), and
 [ADR028](./adrs/adr028-room-reminder-configuration-and-delivery.md).
