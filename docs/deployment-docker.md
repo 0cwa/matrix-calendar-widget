@@ -426,8 +426,9 @@ restore a known-consistent, stopped-server backup of both the crypto directory
 and reminder database and reconcile the homeserver queue and any messages sent
 since that backup. An SDK initialization interrupted by loss of ownership or an
 encrypted send interrupted before completion also leaves this hold, including a
-failed HTTP send whose outcome is uncertain. Never clear database
-fences manually. A clean shutdown with no pending or rejected transactions
+failed HTTP send whose outcome is uncertain. Settled failures before the send
+request clear the marker while the same owner remains active. Never clear
+database fences manually. A clean shutdown with no pending or rejected transactions
 allows the next process to start normally, subject to the delivery hold.
 
 Persist the entire appservice crypto directory beneath `STORAGE_FILE_DATA_PATH`

@@ -514,7 +514,9 @@ describe('MatrixAppServiceReminderTransport', () => {
     const storeRoom = jest.fn().mockResolvedValue(undefined);
     const isIngressHealthy = jest.fn().mockReturnValue(true);
     const appserviceCrypto = {
-      beginSend: jest.fn().mockResolvedValue(undefined),
+      beginSend: jest.fn().mockImplementation(async () => {
+        if (!isIngressHealthy()) throw new Error('ingress pending');
+      }),
       finishSend: jest.fn().mockResolvedValue(undefined),
       isIngressHealthy,
       isDeliveryReleased: () => true,
@@ -540,7 +542,10 @@ describe('MatrixAppServiceReminderTransport', () => {
     } as unknown as AppserviceCryptoRuntime;
     const json = (value: unknown) =>
       new Response(JSON.stringify(value), { status: 200 });
-    const makeFetch = () =>
+    const makeFetch = (
+      joined: () => Promise<Response> = async () =>
+        json({ joined: { [senderUserId]: {} } }),
+    ) =>
       createFetchMock()
         .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }))
         .mockResolvedValueOnce(json({ joined: { [senderUserId]: {} } }))
@@ -549,7 +554,7 @@ describe('MatrixAppServiceReminderTransport', () => {
         )
         .mockResolvedValueOnce(json({ room_version: '10' }))
         .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }))
-        .mockResolvedValueOnce(json({ joined: { [senderUserId]: {} } }))
+        .mockImplementationOnce(joined)
         .mockResolvedValueOnce(json({ event_id: '$sent' }));
     const fetchMock = makeFetch();
     const transport = new MatrixAppServiceReminderTransport(
@@ -626,7 +631,7 @@ describe('MatrixAppServiceReminderTransport', () => {
       ),
     ).rejects.toMatchObject({ code: 'authorization-denied' });
     expect(interruptedFetch).toHaveBeenCalledTimes(6);
-    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(1);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(2);
     isIngressHealthy.mockReturnValue(true);
     encrypt.mockRejectedValueOnce(new Error('private error'));
     const failedFetch = makeFetch();
@@ -652,6 +657,85 @@ describe('MatrixAppServiceReminderTransport', () => {
       ),
     ).rejects.toMatchObject({ code: 'request-failed' });
     expect(failedFetch).toHaveBeenCalledTimes(6);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(3);
+    const before = (appserviceCrypto.beginSend as jest.Mock).mock.calls.length;
+    const preSendFailure = makeFetch(async () => {
+      throw new Error('offline');
+    });
+    const failedBeforeCrypto = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      preSendFailure,
+    );
+    await expect(
+      failedBeforeCrypto.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toThrow();
+    expect(appserviceCrypto.beginSend).toHaveBeenCalledTimes(before);
+    const ingressRace = makeFetch(async () => {
+      isIngressHealthy.mockReturnValue(false);
+      return json({ joined: { [senderUserId]: {} } });
+    });
+    const interruptedBeforeCrypto = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      ingressRace,
+    );
+    await expect(
+      interruptedBeforeCrypto.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toThrow();
+    expect(ingressRace).toHaveBeenCalledTimes(6);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(3);
+    isIngressHealthy.mockReturnValue(true);
+    const deniedFetch = makeFetch();
+    const denied = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      deniedFetch,
+    );
+    await expect(
+      denied.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => false,
+      ),
+    ).rejects.toThrow();
+    expect(deniedFetch).toHaveBeenCalledTimes(6);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(4);
   });
 
   it('does not send to encrypted rooms, changed bindings, or a different runtime identity', async () => {
