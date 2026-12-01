@@ -30,14 +30,16 @@ export const moveCalendarFilterRange = (
     DateTime.fromISO(endDate).diff(DateTime.fromISO(startDate), 'day').days,
   );
 
-  const diff: DurationLike =
-    view === 'day'
-      ? { days: 1 }
-      : view === 'workWeek' || view === 'week'
-        ? { week: 1 }
-        : view === 'month'
-          ? { month: 1 }
-          : { days };
+  let diff: DurationLike;
+  if (view === 'day') {
+    diff = { days: 1 };
+  } else if (view === 'workWeek' || view === 'week') {
+    diff = { week: 1 };
+  } else if (view === 'month') {
+    diff = { month: 1 };
+  } else {
+    diff = { days };
+  }
 
   let startDateTime = DateTime.fromISO(startDate, {
     zone: 'local',

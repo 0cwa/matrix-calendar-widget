@@ -551,12 +551,13 @@ async function inspectMatrixSdkWhoAmI(
   setRequestFn(
     (requestOptions: unknown, callback: MatrixSdkRequestCallback) => {
       const options = isObjectRecord(requestOptions) ? requestOptions : {};
+      let pathname: string;
       try {
-        const pathname = new URL(String(options.uri)).pathname;
-        if (pathname !== whoAmIPath) {
-          return originalRequestFn(requestOptions, callback);
-        }
+        pathname = new URL(String(options.uri)).pathname;
       } catch {
+        return originalRequestFn(requestOptions, callback);
+      }
+      if (pathname !== whoAmIPath) {
         return originalRequestFn(requestOptions, callback);
       }
 

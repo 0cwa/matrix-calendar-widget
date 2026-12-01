@@ -65,4 +65,4 @@ Run from the repository root with `yarn workspace @matrix-calendar-widget/server
 | `generate-disclaimer`                | Add license/NOTICE information after building                     |
 | `docker:build`                       | Build the server image from prepared outputs                      |
 
-Database and CalDAV contracts require their fixture environment; absent configuration can cause a suite to skip. The [testing map](../docs/DEVELOPMENT.md#choose-the-right-test-layer) and [CI workflow](../.github/workflows/ci.yml) describe the complete checks. The current server image uses Node 22; the package manifest declares a runtime minimum of Node 22.13, which is also the full-repository development minimum.
+Database and CalDAV contracts require their fixture environment; absent configuration can cause a suite to skip. The [testing map](../docs/DEVELOPMENT.md#choose-the-right-test-layer) and [CI workflow](../.github/workflows/ci.yml) describe the complete checks. The current server image uses Node 22; the server package declares a runtime minimum of Node 22.12. Full-repository development on Node 22 requires 22.22.2 or newer.

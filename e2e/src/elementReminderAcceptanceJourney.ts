@@ -66,9 +66,7 @@ export async function runElementReminderAcceptanceJourney(
   } catch (error) {
     failActiveReminderFlow(error);
     record('reminder-ui-readback', 'failed', undefined, 0);
-    throw new Error('Reminder acceptance fixture state is unavailable', {
-      cause: error,
-    });
+    throw new Error('Reminder acceptance fixture state is unavailable');
   }
   const expectedPriorCount =
     flow === 'initial' ? 0 : flow === 'restart' ? 1 : 2;
@@ -436,9 +434,7 @@ export async function runElementReminderAcceptanceJourney(
     if (!failureAlreadyRecorded && !journey.activeReminderFailureRecorded) {
       record(journey.activePhase, 'failed', failureHttpStatus);
     }
-    throw new Error('Element reminder acceptance journey failed', {
-      cause: error,
-    });
+    throw new Error('Element reminder acceptance journey failed');
   } finally {
     await context.close();
   }

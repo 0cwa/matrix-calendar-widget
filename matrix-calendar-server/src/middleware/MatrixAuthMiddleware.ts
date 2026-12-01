@@ -83,7 +83,7 @@ export class MatrixAuthMiddleware implements NestMiddleware {
             ),
           );
         } catch (err) {
-          throw new Error('Could not parse Json', { cause: err });
+          throw new Error('Could not parse Json');
         }
         userId = await this.loginByOpenIdToken(json);
         (

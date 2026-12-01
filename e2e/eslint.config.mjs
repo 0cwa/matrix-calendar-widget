@@ -67,4 +67,10 @@ export default ts.config(
       'object-shorthand': 'error',
     },
   },
+  {
+    // Acceptance failures expose only the sanitized report.
+    basePath: __dirname,
+    files: ['src/elementReminderAcceptanceJourney.ts'],
+    rules: { 'preserve-caught-error': 'off' },
+  },
 );
