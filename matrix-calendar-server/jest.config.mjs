@@ -28,7 +28,10 @@ export default {
   ),
   verbose: true,
   transform: {
-    '^.+\\.(ts|tsx)$': 'ts-jest',
+    '^.+\\.(ts|tsx)$': [
+      'ts-jest',
+      { tsconfig: { isolatedModules: true, rootDir: './src' } },
+    ],
   },
   moduleDirectories: ['node_modules', 'lib'],
   testRegex: '(/__tests__/.*|\\.(test|spec))\\.(ts|tsx|js)$',
