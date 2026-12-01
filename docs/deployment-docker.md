@@ -415,8 +415,9 @@ recovery hold. Stop all other service replicas and reconcile the homeserver's
 pending appservice queue before using the operator token on
 `POST /_matrix/app/v1/crypto/recover`. Send JSON containing exactly
 `{"expected_transaction_id":"<oldest-pending-id>"}` when transactions remain,
-or `{"no_pending":true}` only when the queue is known to be empty. The gateway
-then accepts the identified oldest transaction before later retries; it does not
+or `{"no_pending":true}` only when the queue is known to be empty. The gateway accepts only that transaction, then holds ingress again. Repeat
+with each remaining transaction in homeserver queue order, and finally send
+`{"no_pending":true}` after verifying the queue is empty. The gateway does not
 discard the homeserver queue. Follow the ordinary drain and release procedure
 above. The operator must establish the correct ordering externally: the server
 cannot reconstruct an overloaded request that was never committed. If a crypto

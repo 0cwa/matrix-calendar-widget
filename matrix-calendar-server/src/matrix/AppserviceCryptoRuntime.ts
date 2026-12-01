@@ -29,6 +29,8 @@ export class AppserviceCryptoRuntime {
   private deliveryReleased = false;
   private fenceOpened = false;
   private recoveryRequired = true;
+  private reconciling = false;
+  private recoveryTransaction?: string;
   private shuttingDown = false;
   private preparedTransactions?: AppserviceCryptoTransactions;
   private finishing?: Promise<void>;
@@ -54,6 +56,8 @@ export class AppserviceCryptoRuntime {
   private async finishIngress(): Promise<void> {
     if (
       !this.fenceOpened ||
+      this.recoveryRequired ||
+      this.reconciling ||
       this.pendingIngress ||
       this.rejectedIngress.size ||
       this.ingressOverflow ||
@@ -105,7 +109,14 @@ export class AppserviceCryptoRuntime {
       this.pendingIngress
     )
       return false;
-    if (expectedId !== null) this.rejectIngress(expectedId, -1);
+    if (expectedId !== null) {
+      this.rejectIngress(expectedId, -1);
+      this.reconciling = true;
+      this.recoveryTransaction = expectedId;
+    } else {
+      this.reconciling = false;
+      this.recoveryTransaction = undefined;
+    }
     this.fenceOpened = true;
     this.recoveryRequired = false;
     return true;
@@ -142,6 +153,10 @@ export class AppserviceCryptoRuntime {
 
   confirmIngress(id: string): void {
     this.rejectedIngress.delete(id);
+    if (this.reconciling && this.recoveryTransaction === id) {
+      this.recoveryTransaction = undefined;
+      this.recoveryRequired = true;
+    }
   }
 
   private firstRejected(): { id: string; sequence: number } | undefined {

@@ -765,12 +765,18 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
         .spyOn(restarted, 'start')
         .mockResolvedValue({ transactions: { process } } as never);
       secondServer = await makeServer(restarted);
+      expect(await send(secondServer, 'D')).toBe(503);
       expect(await send(secondServer, 'C')).toBe(503);
       expect(await send(secondServer, 'B', true)).toBe(204);
       expect(await send(secondServer, 'C')).toBe(503);
       expect(await send(secondServer, 'B')).toBe(200);
+      expect(await send(secondServer, 'D')).toBe(503);
+      expect(await send(secondServer, 'C', true)).toBe(204);
       expect(await send(secondServer, 'C')).toBe(200);
-      expect(process.mock.calls.map(([id]) => id)).toEqual(['B', 'C']);
+      expect(await send(secondServer, 'D', true)).toBe(204);
+      expect(await send(secondServer, 'D')).toBe(200);
+      expect(process.mock.calls.map(([id]) => id)).toEqual(['B', 'C', 'D']);
+      expect(await restarted.recoverAfterUnclean(null)).toBe(true);
       restarted.onModuleDestroy();
       await new Promise<void>((resolve, reject) =>
         secondServer!.close((e) => (e ? reject(e) : resolve())),

@@ -230,7 +230,11 @@ describe('AppserviceCryptoRuntime', () => {
     expect(runtime.canAdmitIngress('C')).toBe(false);
     expect(runtime.canAdmitIngress('B')).toBe(true);
     runtime.confirmIngress('B');
+    expect(runtime.canAdmitIngress('C')).toBe(false);
+    expect(await runtime.recoverAfterUnclean('C')).toBe(true);
     expect(runtime.canAdmitIngress('C')).toBe(true);
+    runtime.confirmIngress('C');
+    expect(await runtime.recoverAfterUnclean(null)).toBe(true);
   });
 
   it('refuses recovery of an ambiguous crypto update', async () => {
