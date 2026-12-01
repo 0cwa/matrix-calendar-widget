@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { Logger } from '@nestjs/common';
 import { IAppConfiguration } from '../IAppConfiguration';
 import type { RoomCalendarBinding } from '../model/IRoomCalendarBinding';
 import { DisabledRoomCalendarBindingStore } from '../service/DisabledRoomCalendarBindingStore';
@@ -277,6 +278,32 @@ describe('RoomReminderSchedulerLifecycle', () => {
 
     expect(scheduler.runOnce).not.toHaveBeenCalled();
     await lifecycle.stop();
+  });
+
+  it('logs only the count when reservation failures withhold deliveries', async () => {
+    jest.useFakeTimers();
+    const warning = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const scheduler = {
+      runOnce: jest.fn(async () => ({ eventTypeReservationDenied: 2 })),
+    } as unknown as Pick<RoomReminderScheduler, 'runOnce'>;
+    const lifecycle = new RoomReminderSchedulerLifecycle(
+      configuration(),
+      store(true),
+      scheduler,
+      1_000,
+    );
+    try {
+      lifecycle.start();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(warning).toHaveBeenCalledWith(
+        'Reminder event type reservations denied: 2. Check pending delivery types and active leases.',
+      );
+    } finally {
+      await lifecycle.stop();
+      warning.mockRestore();
+    }
   });
 
   it('runs scans serially and awaits abort during shutdown', async () => {

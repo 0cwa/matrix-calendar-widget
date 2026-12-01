@@ -76,6 +76,14 @@ export type ReminderDeliveryClaim = {
 
 export type ReminderDeliveryEventType = 'm.room.message' | 'm.room.encrypted';
 
+/** The current lease could not reserve the Matrix send endpoint. */
+export class ReminderEventTypeReservationDenied extends Error {
+  constructor() {
+    super('Reminder event type reservation denied');
+    this.name = 'ReminderEventTypeReservationDenied';
+  }
+}
+
 export type ReminderDeliverySkipReason = 'no-current-recipients';
 export type ReminderDeliverySendResult = 'sent' | 'no-current-recipients';
 

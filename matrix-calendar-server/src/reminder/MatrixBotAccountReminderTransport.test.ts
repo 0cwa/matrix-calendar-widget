@@ -19,6 +19,7 @@ import type { RoomCalendarPrincipalIdentity } from '../service/RoomCalendarPrinc
 import { MatrixReminderTransportError } from './MatrixAppServiceReminderTransport';
 import { MatrixBotAccountReminderTransport } from './MatrixBotAccountReminderTransport';
 import type { ReminderSchedulerRuntimeSource } from './RoomReminderScheduler';
+import { ReminderEventTypeReservationDenied } from './RoomReminderStore';
 
 const roomId = '!team:example.test';
 const calendarId = 'team-calendar';
@@ -334,7 +335,7 @@ describe('MatrixBotAccountReminderTransport', () => {
         new AbortController().signal,
         reserve,
       ),
-    ).rejects.toEqual(new MatrixReminderTransportError('authorization-denied'));
+    ).rejects.toEqual(new ReminderEventTypeReservationDenied());
     expect(reserve).toHaveBeenCalledWith(
       'm.room.message',
       expect.any(AbortSignal),

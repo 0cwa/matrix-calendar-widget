@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { IAppConfiguration } from '../IAppConfiguration';
 import type { RoomCalendarBindingRegistry } from '../service/IRoomCalendarBindingRegistry';
 import type {
@@ -115,6 +115,7 @@ export class ConfiguredReminderSchedulerRuntimeSource implements ReminderSchedul
 export class RoomReminderSchedulerLifecycle
   implements OnModuleInit, OnModuleDestroy
 {
+  private readonly logger = new Logger(RoomReminderSchedulerLifecycle.name);
   private started = false;
   private stopped = false;
   private running = false;
@@ -207,7 +208,14 @@ export class RoomReminderSchedulerLifecycle
     this.activeController = controller;
     const currentRun = this.scheduler
       .runOnce(controller.signal)
-      .then(() => undefined)
+      .then((report) => {
+        if (report.eventTypeReservationDenied > 0) {
+          this.logger.warn(
+            `Reminder event type reservations denied: ${report.eventTypeReservationDenied}. Check pending delivery types and active leases.`,
+          );
+        }
+        return undefined;
+      })
       .catch(() => undefined);
     this.activeRun = currentRun;
 

@@ -33,6 +33,7 @@ import {
   ReminderDeliveryClaim,
   ReminderDeliveryEventType,
   ReminderDeliverySendResult,
+  ReminderEventTypeReservationDenied,
   ReminderFiringIdentity,
   RoomReminderConfiguration,
   RoomReminderStore,
@@ -195,6 +196,7 @@ export type RoomReminderSchedulerReport = {
   candidateSourceFailures: number;
   storeFailures: number;
   deliveryFailures: number;
+  eventTypeReservationDenied: number;
   releaseFailures: number;
   configurationPageOverflow: number;
   candidatePageOverflow: number;
@@ -809,8 +811,13 @@ export class RoomReminderScheduler {
         shouldRelease = false;
         report.deliveryFailures += 1;
       }
-    } catch {
-      if (!signal?.aborted) report.deliveryFailures += 1;
+    } catch (error) {
+      if (!signal?.aborted) {
+        report.deliveryFailures += 1;
+        if (error instanceof ReminderEventTypeReservationDenied) {
+          report.eventTypeReservationDenied += 1;
+        }
+      }
     } finally {
       if (shouldRelease) {
         try {
@@ -1012,6 +1019,7 @@ function createEmptyReport(): RoomReminderSchedulerReport {
     candidateSourceFailures: 0,
     storeFailures: 0,
     deliveryFailures: 0,
+    eventTypeReservationDenied: 0,
     releaseFailures: 0,
     configurationPageOverflow: 0,
     candidatePageOverflow: 0,

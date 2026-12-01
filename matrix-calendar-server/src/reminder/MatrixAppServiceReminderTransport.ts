@@ -40,6 +40,7 @@ import type {
   ReminderDeliveryEventType,
   ReminderDeliverySendResult,
 } from './RoomReminderStore';
+import { ReminderEventTypeReservationDenied } from './RoomReminderStore';
 
 const MAX_MATRIX_STATE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_MATRIX_SEND_RESPONSE_BYTES = 16 * 1024;
@@ -385,7 +386,7 @@ export class MatrixReminderTransportBase
     }
     throwIfAborted(signal);
     if (!reserveEventType || !(await reserveEventType(eventType, signal))) {
-      throw new MatrixReminderTransportError('authorization-denied');
+      throw new ReminderEventTypeReservationDenied();
     }
     throwIfAborted(signal);
     const url = this.clientUrl(

@@ -28,6 +28,7 @@ import {
 import {
   createReminderDeliveryKey,
   normalizeRoomReminderConfiguration,
+  ReminderEventTypeReservationDenied,
   RoomReminderConfiguration,
 } from './RoomReminderStore';
 
@@ -234,7 +235,7 @@ describe('RoomReminderScheduler', () => {
     send.mockImplementationOnce(
       async (_room, _calendar, _message, _txn, signal, reserve) => {
         expect(await reserve('m.room.encrypted', signal)).toBe(false);
-        throw new Error('event type changed');
+        throw new ReminderEventTypeReservationDenied();
       },
     );
     send.mockImplementationOnce(
@@ -244,7 +245,9 @@ describe('RoomReminderScheduler', () => {
       },
     );
     expect((await harness.scheduler.runOnce()).deliveryFailures).toBe(1);
-    expect((await harness.scheduler.runOnce()).deliveryFailures).toBe(1);
+    const withheld = await harness.scheduler.runOnce();
+    expect(withheld.deliveryFailures).toBe(1);
+    expect(withheld.eventTypeReservationDenied).toBe(1);
     expect((await harness.scheduler.runOnce()).deliveriesSent).toBe(1);
   });
 
