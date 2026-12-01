@@ -96,10 +96,9 @@ describe('AppserviceCryptoClient', () => {
           },
         },
       } as never);
-    const rooms = jest.spyOn(
-      CryptoCompatibleMatrixClient.prototype,
-      'getJoinedRooms',
-    );
+    const rooms = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getJoinedRooms')
+      .mockRejectedValue(new Error('stopped after identity check'));
     try {
       const cryptoPath = path.join(directory, 'crypto');
       await mkdir(cryptoPath);
@@ -129,9 +128,115 @@ describe('AppserviceCryptoClient', () => {
       ).rejects.toThrow('Appservice crypto client unavailable');
       expect(query).toHaveBeenCalledTimes(1);
       expect(rooms).not.toHaveBeenCalled();
+      query.mockResolvedValue({
+        failures: {},
+        device_keys: { '@service:example.test': {} },
+      } as never);
+      await expect(
+        new AppserviceCryptoClient(device, 'https://matrix.example.test').start(
+          false,
+        ),
+      ).rejects.toThrow();
+      expect(rooms).not.toHaveBeenCalled();
+      await expect(
+        new AppserviceCryptoClient(device, 'https://matrix.example.test').start(
+          true,
+        ),
+      ).rejects.toThrow();
+      expect(rooms).toHaveBeenCalledTimes(1);
+      query.mockResolvedValue({
+        failures: {},
+        device_keys: { '@service:example.test': { DEVICE: null } },
+      } as never);
+      await expect(
+        new AppserviceCryptoClient(device, 'https://matrix.example.test').start(
+          true,
+        ),
+      ).rejects.toThrow();
+      expect(rooms).toHaveBeenCalledTimes(1);
     } finally {
       query.mockRestore();
       rooms.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  it('retries a failed first SDK key upload using the same persisted identity', async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), 'appservice-upload-'),
+    );
+    const userId = '@service:example.test';
+    let uploaded: unknown;
+    let firstKeys: unknown;
+    let failed = false;
+    const query = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getUserDevices')
+      .mockImplementation(
+        async () =>
+          ({
+            failures: {},
+            device_keys: { [userId]: uploaded ? { DEVICE: uploaded } : {} },
+          }) as never,
+      );
+    const rooms = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getJoinedRooms')
+      .mockResolvedValue([]);
+    const getUser = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getUserId')
+      .mockResolvedValue(userId);
+    const whoami = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getWhoAmI')
+      .mockResolvedValue({ user_id: userId, device_id: 'DEVICE' } as never);
+    const request = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'doRequest')
+      .mockImplementation(async (_method, url, _query, body) => {
+        if (url === '/_matrix/client/v3/keys/upload') {
+          if (!failed) {
+            firstKeys = (body as { device_keys?: { keys?: unknown } })
+              .device_keys?.keys;
+            failed = true;
+            throw new Error('synthetic upload failure');
+          }
+          uploaded = (body as { device_keys?: unknown }).device_keys;
+          return { one_time_key_counts: { signed_curve25519: 0 } };
+        }
+        if (url === '/_matrix/client/v3/keys/query')
+          return { device_keys: {}, failures: {} };
+        throw new Error('unexpected request');
+      });
+    try {
+      await mkdir(path.join(directory, 'crypto'));
+      const device = {
+        directory,
+        credential: async () => ({
+          userId,
+          deviceId: 'DEVICE',
+          accessToken: 'secret',
+        }),
+      } as unknown as AppserviceCryptoDevice;
+      const client = new AppserviceCryptoClient(
+        device,
+        'https://matrix.example.test',
+      );
+      await expect(client.start(true)).rejects.toThrow(
+        'Appservice crypto client unavailable',
+      );
+      expect(
+        (
+          await stat(
+            path.join(directory, 'crypto', 'matrix-sdk-crypto.sqlite3'),
+          )
+        ).isFile(),
+      ).toBe(true);
+      const second = await client.start(true);
+      expect(second.crypto?.clientDeviceId).toBe('DEVICE');
+      expect(uploaded).toBeDefined();
+      expect((uploaded as { keys?: unknown }).keys).toEqual(firstKeys);
+    } finally {
+      query.mockRestore();
+      rooms.mockRestore();
+      getUser.mockRestore();
+      whoami.mockRestore();
+      request.mockRestore();
       await rm(directory, { recursive: true, force: true });
     }
   });

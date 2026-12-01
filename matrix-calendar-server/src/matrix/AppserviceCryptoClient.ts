@@ -94,17 +94,12 @@ export class AppserviceCryptoClient {
       );
       if (uninitialized) {
         const deviceKeys = await client.getUserDevices([credential.userId]);
-        const failures = deviceKeys?.failures;
-        const userDevices = deviceKeys?.device_keys?.[credential.userId];
         if (
-          !failures ||
-          typeof failures !== 'object' ||
-          Array.isArray(failures) ||
-          Object.keys(failures).length ||
-          !userDevices ||
-          typeof userDevices !== 'object' ||
-          Array.isArray(userDevices) ||
-          userDevices[credential.deviceId]
+          !publishedDeviceIsAbsent(
+            deviceKeys,
+            credential.userId,
+            credential.deviceId,
+          )
         )
           throw new Error();
       }
@@ -129,6 +124,14 @@ export class AppserviceCryptoClient {
               published,
               credential.userId,
               credential.deviceId,
+            ) &&
+            !(
+              allowUninitialized &&
+              publishedDeviceIsAbsent(
+                published,
+                credential.userId,
+                credential.deviceId,
+              )
             )
           )
             throw new Error();
@@ -201,5 +204,32 @@ export function matchesPublishedDeviceKeys(
     device.device_id === deviceId &&
     device.keys?.[`ed25519:${deviceId}`] === identity.deviceEd25519 &&
     device.keys?.[`curve25519:${deviceId}`] === identity.deviceCurve25519
+  );
+}
+
+function publishedDeviceIsAbsent(
+  published: unknown,
+  userId: string,
+  deviceId: string,
+): boolean {
+  if (!published || typeof published !== 'object' || Array.isArray(published))
+    return false;
+  const result = published as {
+    failures?: unknown;
+    device_keys?: Record<string, unknown>;
+  };
+  if (
+    !result.failures ||
+    typeof result.failures !== 'object' ||
+    Array.isArray(result.failures) ||
+    Object.keys(result.failures).length
+  )
+    return false;
+  const devices = result.device_keys?.[userId];
+  return (
+    !!devices &&
+    typeof devices === 'object' &&
+    !Array.isArray(devices) &&
+    !Object.prototype.hasOwnProperty.call(devices, deviceId)
   );
 }
