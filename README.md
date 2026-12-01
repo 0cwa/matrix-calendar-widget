@@ -1,12 +1,23 @@
 # Matrix Calendar Widget
 
-A team calendar for Matrix rooms, with a widget for Element and calendar data stored in Radicale through CalDAV. Create and edit events, manage calendars, and share a room calendar without giving the widget your Matrix password. A `!calendar` bot provides a fallback for clients without widgets.
+A shared calendar for Matrix rooms. In Element, room members can see what's coming up, and members with permission can schedule events and configure reminders. The `!calendar` bot provides a fallback for clients without widgets.
 
-**Pre-alpha.** The controlled pilot targets Element Web and Desktop. The implementation is usable for development, but target deployment and recovery acceptance remain incomplete. See [project status](./docs/STATUS.md) for implemented features and [release evidence](./docs/RELEASE.md) for the exact source that has been qualified.
+**Live pilot.** One organization uses the calendar in Element Web and Desktop. See [project status](./docs/STATUS.md) for the pilot scope and [release documentation](./docs/RELEASE.md) for validation and release details.
+
+## Start here
+
+| I want to…                                 | Read                                                                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Open a calendar and schedule events        | [User guide](./docs/user-guide.md)                                                                      |
+| Set up a room calendar or use bot commands | [Room setup and bot commands](./docs/bot-calendar.md)                                                   |
+| Connect a private calendar app             | [Private calendar app access](./docs/private-calendar-app-access.md) (optional and disabled by default) |
+| Deploy and configure an installation       | [Deployment guide](./docs/deployment-docker.md) and [configuration reference](./docs/configuration.md)  |
+| Run the project or contribute              | [Development guide](./docs/DEVELOPMENT.md) and [contribution guide](./CONTRIBUTING.md)                  |
+| Find more documentation                    | [Documentation index](./docs/README.md) and [roadmap](./docs/ROADMAP.md)                                |
 
 ## Screenshots
 
-These are captures of the actual widget calendar components using **fictional example events**, not a connected Matrix room or a live CalDAV installation. Dates are fixed to October 2026 so future captures are comparable. Each screenshot combines the **same view in light and dark mode**, split diagonally from bottom-left to top-right (light in the upper-left, dark in the lower-right).
+The widget is shown with fictional events. Each image shows the same view in both themes, with light mode in the upper-left and dark mode in the lower-right.
 
 <table>
   <tr>
@@ -19,46 +30,29 @@ These are captures of the actual widget calendar components using **fictional ex
   </tr>
 </table>
 
-To refresh the images after UI changes, open [Refresh README gallery](https://github.com/0cwa/matrix-calendar-widget/actions/workflows/readme-gallery.yml) under GitHub Actions and select **Run workflow** on `main`. The workflow renders sanitized demo data and updates the dedicated [`readme-gallery` image branch](https://github.com/0cwa/matrix-calendar-widget/tree/readme-gallery); no deployment, credentials, or PR is needed. These screenshots show the browser fixture, not Element integration or production acceptance.
-
-## Start here
-
-| I want to…                                 | Read                                                                                                   |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| Use a calendar in my Matrix room           | [User guide](./docs/user-guide.md) and [room setup / bot commands](./docs/bot-calendar.md)             |
-| Connect an external calendar app           | [Private calendar app access](./docs/private-calendar-app-access.md) (optional and default-off)        |
-| Run the code and make a first contribution | [Development guide](./docs/DEVELOPMENT.md) and [contributing](./CONTRIBUTING.md)                       |
-| Understand how the code fits together      | [Architecture](./docs/ARCHITECTURE.md) and [data model](./docs/data-model.md)                          |
-| Configure or operate an installation       | [Deployment guide](./docs/deployment-docker.md) and [configuration reference](./docs/configuration.md) |
-| Find supported features and upcoming work  | [Current status](./docs/STATUS.md) and [roadmap](./docs/ROADMAP.md)                                    |
-| Browse all documentation                   | [Documentation index](./docs/README.md)                                                                |
-
 ## What it does
 
-- **View and edit events** in list, day, work-week, week, and month views, including timed and all-day events, timezones, and a supported subset of recurring events.
-- **Manage event calendars:** create, rename, set description and color, choose visible calendars, and safely delete supported calendars. Existing mixed collections retain their non-event data.
-- **Connect calendars to Matrix rooms** with server-enforced membership and permissions. Operators can enable a moderator-led `!calendar setup` flow.
-- **Configure room reminders** for supported alarms in unencrypted rooms. Reminder configuration, delivery, event writes, and room setup are independently enabled by the operator.
-- **Publish an optional public subscription feed** for an event-only calendar. Anyone with the link can read its events; unpublishing stops future reads. Public subscriptions are read-only.
-- **Use bot commands** to list, inspect, create, and delete events when the widget is unavailable. Listing IDs are hidden unless explicitly requested for follow-up commands.
+- **Browse and schedule events.** Switch between list, day, work-week, week, and month views. Create timed, all-day, and supported recurring events.
+- **Manage calendars.** Set names, descriptions, and colors, choose which calendars to display, and create or delete supported event calendars.
+- **Set up a room calendar.** The server checks room membership and permissions. Operators can enable moderator-led setup with `!calendar setup` in unencrypted rooms.
+- **Set calendar app alerts and Matrix room notifications.** Calendar apps use the saved event alarm. Scheduled Matrix notifications are configured separately and currently require an unencrypted room and operator enablement.
+- **Connect other calendar apps.** Eligible users can create separate, app-specific CalDAV credentials when private app access is enabled. An optional public read-only feed for an event-only calendar lets anyone with the link subscribe.
+- **Use the bot when widgets are unavailable.** List, inspect, create, and delete events with `!calendar` commands, subject to room permissions.
 
-Supported edits preserve unrecognized iCalendar data and use ETags to detect concurrent changes. The widget displays a bounded projection of the source calendar: unsupported recurrence or timezone forms may be absent from the view, so it is not a complete export.
-
-The pilot is live for one organization (Element Web/Desktop, one server replica, project-owned Radicale, separate app PostgreSQL). Arbitrary recurrence authoring, attendee/email workflows, and mobile clients are out of scope. See [current status and limits](./docs/STATUS.md).
+Supported edits preserve unrecognized iCalendar data and detect conflicting changes. Some events with unsupported recurrence or time zone forms may be absent from the widget. See the [user guide](./docs/user-guide.md) and [project status](./docs/STATUS.md) for supported workflows and limits.
 
 ## Run locally
 
-Use **Node.js 22.22.2 or a newer 22.x release** and the pinned **Yarn Classic 1.22.22**. CI uses Node 22.
+Use **Node.js 22.22.2 or a newer 22.x release** and the pinned **Yarn Classic 1.22.22**. You can activate Yarn with Corepack if it's installed, or use your usual toolchain manager.
 
 ```bash
 git clone https://github.com/0cwa/matrix-calendar-widget.git
 cd matrix-calendar-widget
-corepack enable
 yarn install --frozen-lockfile
 yarn dev
 ```
 
-This starts the Vite development server. The application needs a Matrix widget host and a configured calendar gateway for real calendars; opening the URL alone does not create a working backend. The [development guide](./docs/DEVELOPMENT.md) explains configuration, focused tests, and the [local Synapse/Radicale stack](./dev/README.md). If your Node installation does not provide Corepack, install Yarn Classic 1.22.22 before running the commands.
+`yarn dev` starts the Vite widget server. To work with real calendars, connect it to a Matrix widget host and a configured calendar gateway. For development without Matrix, use the [synthetic browser fixture](./docs/DEVELOPMENT.md#choose-the-right-test-layer). For an integrated setup, see the [local Synapse and Radicale stack](./dev/README.md).
 
 ## Repository map
 
@@ -76,7 +70,9 @@ Radicale is the source of truth for calendar objects. PostgreSQL holds separate 
 
 ## Contributing
 
-Start with a small change, follow the [contribution guide](./CONTRIBUTING.md), and run the checks relevant to it. Bug reports should include reproduction steps and synthetic calendar examples with private data removed. Report security issues using the [security policy](./SECURITY.md).
+Follow the [contribution guide](./CONTRIBUTING.md) and run the checks relevant to your change. For bugs, include reproduction steps and synthetic calendar examples with private data removed. Report security issues through the [security policy](./SECURITY.md).
+
+To refresh the screenshots after UI changes, run the [README gallery workflow](https://github.com/0cwa/matrix-calendar-widget/actions/workflows/readme-gallery.yml) on `main`. It renders the fixture at a fixed date and publishes images to the [gallery branch](https://github.com/0cwa/matrix-calendar-widget/tree/readme-gallery).
 
 ## Origin and license
 
