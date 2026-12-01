@@ -93,7 +93,8 @@ describe('withCurrentRoomMeeting', () => {
       },
     });
 
-    vi.useFakeTimers();
+    // Keep animation frames running so RTK can notify query subscribers.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(new Date('2023-01-01T13:59:59Z'));
 
     render(<Component />, { wrapper: Wrapper });
