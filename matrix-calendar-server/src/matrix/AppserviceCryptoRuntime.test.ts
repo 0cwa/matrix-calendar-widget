@@ -167,8 +167,8 @@ describe('AppserviceCryptoRuntime', () => {
     runtime.beginIngress();
     expect(runtime.isIngressHealthy()).toBe(false);
     runtime.endIngress();
-    runtime.rejectIngress('first');
-    runtime.rejectIngress('second');
+    runtime.rejectIngress('first', 1);
+    runtime.rejectIngress('second', 2);
     expect(runtime.isIngressHealthy()).toBe(false);
     runtime.confirmIngress('first');
     expect(runtime.isIngressHealthy()).toBe(false);
@@ -185,9 +185,57 @@ describe('AppserviceCryptoRuntime', () => {
       {} as PostgresRoomReminderStore,
     );
     for (let index = 0; index < 129; index++)
-      runtime.rejectIngress(`transaction-${index}`);
+      runtime.rejectIngress(`transaction-${index}`, index);
     for (let index = 0; index < 129; index++)
       runtime.confirmIngress(`transaction-${index}`);
     expect(runtime.isIngressHealthy()).toBe(false);
+  });
+  it('keeps the oldest rejected transaction ahead of later retries', () => {
+    const runtime = new AppserviceCryptoRuntime(
+      'https://matrix.example.test',
+      '@service:example.test',
+      'service-token',
+      '/unused',
+      {} as PostgresRoomReminderStore,
+    );
+    runtime.rejectIngress('B', 33);
+    runtime.rejectIngress('C', 34);
+    expect(runtime.canProcessIngress('earlier', 32)).toBe(true);
+    expect(runtime.canAdmitIngress('C')).toBe(false);
+    expect(runtime.canAdmitIngress('B')).toBe(true);
+    runtime.confirmIngress('B');
+    expect(runtime.canAdmitIngress('C')).toBe(true);
+  });
+
+  it('holds delivery on every new runtime until an operator releases a fresh, healthy stream', async () => {
+    const runtime = new AppserviceCryptoRuntime(
+      'https://matrix.example.test',
+      '@service:example.test',
+      'service-token',
+      '/unused',
+      {} as PostgresRoomReminderStore,
+    );
+    const transactions = {
+      hasReceivedTransaction: jest.fn().mockReturnValue(false),
+    };
+    jest.spyOn(runtime, 'start').mockResolvedValue({ transactions } as never);
+    expect(runtime.isDeliveryReleased()).toBe(false);
+    expect(await runtime.releaseAfterCatchup()).toBe(false);
+    transactions.hasReceivedTransaction.mockReturnValue(true);
+    expect(await runtime.releaseAfterCatchup()).toBe(true);
+    expect(runtime.isDeliveryReleased()).toBe(true);
+    runtime.rejectIngress('failed', 1);
+    expect(runtime.isDeliveryReleased()).toBe(false);
+    runtime.confirmIngress('failed');
+    expect(runtime.isDeliveryReleased()).toBe(false);
+    expect(await runtime.releaseAfterCatchup()).toBe(true);
+    const restarted = new AppserviceCryptoRuntime(
+      'https://matrix.example.test',
+      '@service:example.test',
+      'service-token',
+      '/unused',
+      {} as PostgresRoomReminderStore,
+    );
+    expect(restarted.isDeliveryReleased()).toBe(false);
   });
 });

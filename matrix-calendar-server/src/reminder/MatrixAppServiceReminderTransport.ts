@@ -161,7 +161,8 @@ export class MatrixReminderTransportBase
       } else {
         if (
           !this.options.appserviceCrypto ||
-          !this.options.appserviceCrypto.isIngressHealthy()
+          !this.options.appserviceCrypto.isIngressHealthy() ||
+          !this.options.appserviceCrypto.isDeliveryReleased()
         )
           return false;
         const ready = await resolveWithAbort(
@@ -392,7 +393,11 @@ export class MatrixReminderTransportBase
           const members = await this.getJoinedRoomMembers(roomId, signal);
           content = await resolveWithAbort(
             transactions.runExclusive(async () => {
-              if (!cryptoRuntime.isIngressHealthy()) throw new Error();
+              if (
+                !cryptoRuntime.isIngressHealthy() ||
+                !cryptoRuntime.isDeliveryReleased()
+              )
+                throw new Error();
               await transactions.refreshDeviceLists([...members]);
               const roomCrypto = await client.cryptoStore.getRoom(roomId);
               if (
@@ -441,7 +446,8 @@ export class MatrixReminderTransportBase
     if (
       sendAsDevice &&
       this.options.mode === 'appservice' &&
-      !this.options.appserviceCrypto?.isIngressHealthy()
+      (!this.options.appserviceCrypto?.isIngressHealthy() ||
+        !this.options.appserviceCrypto?.isDeliveryReleased())
     ) {
       throw new MatrixReminderTransportError('authorization-denied');
     }
@@ -456,7 +462,8 @@ export class MatrixReminderTransportBase
     if (
       sendAsDevice &&
       this.options.mode === 'appservice' &&
-      !this.options.appserviceCrypto?.isIngressHealthy()
+      (!this.options.appserviceCrypto?.isIngressHealthy() ||
+        !this.options.appserviceCrypto?.isDeliveryReleased())
     ) {
       throw new MatrixReminderTransportError('authorization-denied');
     }

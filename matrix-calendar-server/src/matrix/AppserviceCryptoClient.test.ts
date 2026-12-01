@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AppserviceCryptoClient } from './AppserviceCryptoClient';
@@ -92,6 +92,51 @@ describe('AppserviceCryptoClient', () => {
       expect(query).toHaveBeenCalledTimes(1);
     } finally {
       query.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  it('resumes a real partial SDK store after a transient key-query failure', async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), 'appservice-client-'),
+    );
+    const query = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getUserDevices')
+      .mockRejectedValueOnce(new Error('network unavailable'))
+      .mockResolvedValue({
+        failures: {},
+        device_keys: { '@service:example.test': {} },
+      } as never);
+    const rooms = jest
+      .spyOn(CryptoCompatibleMatrixClient.prototype, 'getJoinedRooms')
+      .mockRejectedValue(new Error('stop after key check'));
+    try {
+      await mkdir(path.join(directory, 'crypto'));
+      const device = {
+        directory,
+        credential: async () => ({
+          userId: '@service:example.test',
+          deviceId: 'DEVICE',
+          accessToken: 'secret',
+        }),
+      } as unknown as AppserviceCryptoDevice;
+      const client = new AppserviceCryptoClient(
+        device,
+        'https://matrix.example.test',
+      );
+      await expect(client.start(true)).rejects.toThrow(
+        'Appservice crypto client unavailable',
+      );
+      expect(
+        (await stat(path.join(directory, 'crypto', 'bot-sdk.sqlite'))).isFile(),
+      ).toBe(true);
+      await expect(client.start(true)).rejects.toThrow(
+        'Appservice crypto client unavailable',
+      );
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(rooms).toHaveBeenCalledTimes(1);
+    } finally {
+      query.mockRestore();
+      rooms.mockRestore();
       await rm(directory, { recursive: true, force: true });
     }
   });

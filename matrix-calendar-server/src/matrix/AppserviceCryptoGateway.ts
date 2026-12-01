@@ -22,13 +22,39 @@ import { AppserviceCryptoRuntime } from './AppserviceCryptoRuntime';
 export class AppserviceCryptoGateway {
   private tail: Promise<void> = Promise.resolve();
   private pending = 0;
+  private sequence = 0;
   private readonly parser = raw({ type: 'application/json', limit: '2mb' });
   constructor(
     private readonly token: string,
+    private readonly releaseToken: string,
     private readonly runtime: AppserviceCryptoRuntime,
   ) {}
 
   use(req: Request, res: Response, next: NextFunction): void {
+    if (req.path.startsWith('/_matrix/app/v1/crypto')) {
+      if (
+        req.path !== '/_matrix/app/v1/crypto/release' ||
+        req.method !== 'POST' ||
+        req.url.includes('?')
+      ) {
+        res.status(404).end();
+        return;
+      }
+      if (!authorized(req, this.releaseToken)) {
+        res.status(401).end();
+        return;
+      }
+      if (
+        (req.headers['content-length'] &&
+          req.headers['content-length'] !== '0') ||
+        req.headers['transfer-encoding']
+      ) {
+        res.status(400).end();
+        return;
+      }
+      void this.release(res);
+      return;
+    }
     if (!req.path.startsWith('/_matrix/app/v1/transactions')) {
       next();
       return;
@@ -41,19 +67,14 @@ export class AppserviceCryptoGateway {
       res.status(404).end();
       return;
     }
-    const provided = req.headers.authorization;
-    const expected = Buffer.from(`Bearer ${this.token}`);
-    const actual = Buffer.from(typeof provided === 'string' ? provided : '');
-    if (
-      actual.length !== expected.length ||
-      !timingSafeEqual(actual, expected)
-    ) {
+    if (!authorized(req, this.token)) {
       res.status(401).end();
       return;
     }
     const id = match[1];
-    if (this.pending >= 32) {
-      this.runtime.rejectIngress(id);
+    const sequence = ++this.sequence;
+    if (this.pending >= 32 || !this.runtime.canAdmitIngress(id)) {
+      this.runtime.rejectIngress(id, sequence);
       res
         .status(503)
         .json({ errcode: 'M_UNKNOWN', error: 'Transaction unavailable' });
@@ -79,9 +100,16 @@ export class AppserviceCryptoGateway {
     });
     const job = this.tail.then(async () => {
       const parsed = await body;
+      if (!this.runtime.canProcessIngress(id, sequence)) {
+        this.runtime.rejectIngress(id, sequence);
+        res
+          .status(503)
+          .json({ errcode: 'M_UNKNOWN', error: 'Transaction unavailable' });
+        return;
+      }
       return parsed.valid
-        ? this.process(id, parsed.value, res)
-        : this.rejectMalformed(id, res);
+        ? this.process(id, sequence, parsed.value, res)
+        : this.rejectMalformed(id, sequence, res);
     });
     this.tail = job.then(
       () => undefined,
@@ -101,8 +129,21 @@ export class AppserviceCryptoGateway {
     );
   }
 
-  private async rejectMalformed(id: string, res: Response): Promise<void> {
-    this.runtime.rejectIngress(id);
+  private async release(res: Response): Promise<void> {
+    try {
+      if (await this.runtime.releaseAfterCatchup()) res.status(204).end();
+      else res.status(409).end();
+    } catch {
+      res.status(503).end();
+    }
+  }
+
+  private async rejectMalformed(
+    id: string,
+    sequence: number,
+    res: Response,
+  ): Promise<void> {
+    this.runtime.rejectIngress(id, sequence);
     try {
       const { transactions } = await this.runtime.start();
       await transactions.process(id, undefined);
@@ -116,6 +157,7 @@ export class AppserviceCryptoGateway {
 
   private async process(
     id: string,
+    sequence: number,
     body: unknown,
     res: Response,
   ): Promise<void> {
@@ -125,10 +167,20 @@ export class AppserviceCryptoGateway {
       this.runtime.confirmIngress(id);
       res.status(200).json({});
     } catch {
-      this.runtime.rejectIngress(id);
+      this.runtime.rejectIngress(id, sequence);
       res
         .status(503)
         .json({ errcode: 'M_UNKNOWN', error: 'Transaction unavailable' });
     }
   }
+}
+
+function authorized(req: Request, token: string): boolean {
+  const expected = Buffer.from(`Bearer ${token}`);
+  const actual = Buffer.from(
+    typeof req.headers.authorization === 'string'
+      ? req.headers.authorization
+      : '',
+  );
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }

@@ -388,31 +388,40 @@ the registration, and set Synapse's `experimental_features` options
 `msc3202_transaction_extensions` and `msc2409_to_device_messages_enabled` to
 `true`. Configure Synapse to send the `hs_token` in the Authorization header,
 not a URL query. Set `MATRIX_APPLICATION_SERVICE_CRYPTO_HS_TOKEN` to the same
-distinct `hs_token`, enable `ENABLE_CRYPTO`, and keep the normal reminder gates
-independent. The registered service user must already exist; the gateway checks
-that its device token resolves to the exact user and device before using it.
-After each server start, encrypted delivery remains unavailable until the
-gateway has processed a new homeserver transaction; an already completed retry
-does not count. A new transaction proves ingress is reachable, not that a
-backlog has drained. Before enabling delivery, coordinate with the homeserver
-operator to confirm pending appservice transactions have drained. A failed or
-rejected transaction blocks encrypted delivery until that transaction is
-successfully retried. If more than 128 distinct rejected transactions cannot
+distinct `hs_token`. Set `MATRIX_APPLICATION_SERVICE_CRYPTO_RELEASE_TOKEN` to
+a separate high-entropy operator secret, enable `ENABLE_CRYPTO`, and keep the
+normal reminder gates independent. The release token must differ from both
+application-service tokens. The registered service user must already exist; the
+gateway checks that its device token resolves to the exact user and device
+before using it.
+Every server start places encrypted appservice delivery on hold, even if the
+reminder delivery gate remains enabled. After the gateway processes a new
+homeserver transaction, coordinate with the homeserver operator to confirm
+pending appservice transactions have drained. An already completed retry does
+not count, and a new transaction alone does not prove the backlog is drained.
+Then use a secret-safe client over the private gateway route to send an empty
+`POST /_matrix/app/v1/crypto/release` with the release token in the
+`Authorization: Bearer` header. Never put this token in the URL, shell history,
+or logs. The endpoint returns 204 when the hold is released and 409 if ingress
+is not ready. A failed or rejected transaction restores the hold; after its
+ordered retry and confirmation that the backlog has drained, release again. If
+more than 128 distinct rejected transactions cannot
 be tracked, delivery remains blocked until restart; confirm the homeserver
 backlog is drained before re-enabling it. The sender refreshes the current
 device list and uses a new outbound room key for each message. Requests
 are limited to 2 MiB; configure the homeserver and proxy accordingly.
 
 Persist the entire appservice crypto directory beneath `STORAGE_FILE_DATA_PATH`
-and `CRYPTO_DATA_PATH`. It includes a device access token and private keys; transaction state is in the
-reminder database. Restrict access and include both in encrypted backups. Stop the
-server before taking or restoring a consistent copy of the directory and database. Missing or mismatched device
-state fails closed; do not recreate the store under an existing device. Enrollment
+and `CRYPTO_DATA_PATH`. It includes a device access token and private keys;
+transaction state is in the reminder database. Restrict access and include both
+in encrypted backups. Stop the server before taking or restoring a consistent
+copy of the directory and database. Missing or mismatched device state fails
+closed; do not recreate the store under an existing device. Enrollment
 reserves database state before login. If login may have succeeded but its
 credential was not saved, enrollment remains pending and requires operator
 reconciliation with the homeserver; the server will not repeat the ambiguous
-login. A device reset changes the token used for Matrix transaction IDs, so reconcile pending
-reminders before a reset to avoid duplicate delivery. The backup coordinator's
+login. A device reset changes the token used for Matrix transaction IDs, so
+reconcile pending reminders before a reset to avoid duplicate delivery. The backup coordinator's
 small file allowlist is not a complete backup of this directory. Reminder
 schema migration 6 adds the appservice crypto tables; stop older server
 instances before upgrading. Rollback to a server that only supports schema 5

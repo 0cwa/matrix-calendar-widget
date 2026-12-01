@@ -18,8 +18,9 @@ import express from 'express';
 import type { Server } from 'node:http';
 import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { PostgresRoomReminderStore } from '../reminder/PostgresRoomReminderStore';
 import { AppserviceCryptoGateway } from './AppserviceCryptoGateway';
-import type { AppserviceCryptoRuntime } from './AppserviceCryptoRuntime';
+import { AppserviceCryptoRuntime } from './AppserviceCryptoRuntime';
 
 describe('AppserviceCryptoGateway', () => {
   let server: Server;
@@ -28,18 +29,28 @@ describe('AppserviceCryptoGateway', () => {
     async () => undefined,
   );
   const start = jest.fn(async () => ({ transactions: { process } }));
-  const rejectIngress = jest.fn<void, [string]>();
+  const rejectIngress = jest.fn<void, [string, number]>();
   const confirmIngress = jest.fn<void, [string]>();
   const beginIngress = jest.fn();
   const endIngress = jest.fn();
+  const canAdmitIngress = jest.fn(() => true);
+  const canProcessIngress = jest.fn(() => true);
+  const releaseAfterCatchup = jest.fn(async () => true);
   beforeAll(async () => {
-    const gateway = new AppserviceCryptoGateway('homeserver-test-token', {
-      start,
-      rejectIngress,
-      confirmIngress,
-      beginIngress,
-      endIngress,
-    } as unknown as AppserviceCryptoRuntime);
+    const gateway = new AppserviceCryptoGateway(
+      'homeserver-test-token',
+      'operator-test-token',
+      {
+        start,
+        rejectIngress,
+        confirmIngress,
+        beginIngress,
+        endIngress,
+        canAdmitIngress,
+        canProcessIngress,
+        releaseAfterCatchup,
+      } as unknown as AppserviceCryptoRuntime,
+    );
     const app = express();
     app.use(gateway.use.bind(gateway));
     server = await new Promise((resolve) => {
@@ -58,6 +69,9 @@ describe('AppserviceCryptoGateway', () => {
     confirmIngress.mockClear();
     beginIngress.mockClear();
     endIngress.mockClear();
+    canAdmitIngress.mockReturnValue(true);
+    canProcessIngress.mockReturnValue(true);
+    releaseAfterCatchup.mockResolvedValue(true);
     start.mockImplementation(async () => ({ transactions: { process } }));
   });
   function send(
@@ -87,6 +101,31 @@ describe('AppserviceCryptoGateway', () => {
       req.end(body);
     });
   }
+  it('requires the distinct operator token and an explicit successful release', async () => {
+    const release = (token: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = request(
+          {
+            hostname: '127.0.0.1',
+            port,
+            method: 'POST',
+            path: '/_matrix/app/v1/crypto/release',
+            headers: { authorization: `Bearer ${token}` },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode!));
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+    expect(await release('homeserver-test-token')).toBe(401);
+    expect(await release('operator-test-token')).toBe(204);
+    releaseAfterCatchup.mockResolvedValueOnce(false);
+    expect(await release('operator-test-token')).toBe(409);
+  });
+
   it('authenticates before initializing crypto or reading a transaction', async () => {
     expect(await send('wrong', '{"events":[]}')).toBe(401);
     expect(start).not.toHaveBeenCalled();
@@ -169,6 +208,91 @@ describe('AppserviceCryptoGateway', () => {
       await send('homeserver-test-token', '{"events":[]}', '', rejectedId),
     ).toBe(200);
     expect(confirmIngress).toHaveBeenCalledWith(rejectedId);
+  });
+
+  it('does not acknowledge C ahead of an earlier rejected B after saturation', async () => {
+    let release!: () => void;
+    let started!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const active = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const apply = jest
+      .fn<Promise<void>, [string, unknown]>()
+      .mockImplementationOnce(async () => {
+        started();
+        await held;
+      })
+      .mockResolvedValue(undefined);
+    const runtime = new AppserviceCryptoRuntime(
+      'https://matrix.example.test',
+      '@service:example.test',
+      'service-token',
+      '/unused',
+      {} as PostgresRoomReminderStore,
+    );
+    jest
+      .spyOn(runtime, 'start')
+      .mockResolvedValue({ transactions: { process: apply } } as never);
+    const gateway = new AppserviceCryptoGateway(
+      'homeserver-test-token',
+      'operator-test-token',
+      runtime,
+    );
+    const app = express();
+    app.use(gateway.use.bind(gateway));
+    const other: Server = await new Promise((resolve) => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    const otherPort = (other.address() as AddressInfo).port;
+    const sendTo = (id: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = request(
+          {
+            hostname: '127.0.0.1',
+            port: otherPort,
+            method: 'PUT',
+            path: `/_matrix/app/v1/transactions/${id}`,
+            headers: {
+              authorization: 'Bearer homeserver-test-token',
+              'content-type': 'application/json',
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode!));
+          },
+        );
+        req.on('error', reject);
+        req.end('{"events":[]}');
+      });
+    try {
+      const first = sendTo('held');
+      await active;
+      const queued = Array.from({ length: 31 }, (_, index) =>
+        sendTo(`earlier-${index}`),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(await sendTo('B')).toBe(503);
+      expect(await sendTo('C')).toBe(503);
+      release();
+      expect(await first).toBe(200);
+      expect(
+        (await Promise.all(queued)).every((status) => status === 200),
+      ).toBe(true);
+      expect(await sendTo('C')).toBe(503);
+      expect(apply.mock.calls.some(([id]) => id === 'C')).toBe(false);
+      expect(await sendTo('B')).toBe(200);
+      expect(await sendTo('C')).toBe(200);
+      expect(apply.mock.calls.slice(-2).map(([id]) => id)).toEqual(['B', 'C']);
+    } finally {
+      release();
+      await new Promise<void>((resolve, reject) =>
+        other.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
   });
 
   it('passes an authenticated transaction to the serialized processor', async () => {

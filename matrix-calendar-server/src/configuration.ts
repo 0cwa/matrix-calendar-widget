@@ -389,6 +389,9 @@ function createConfiguration() {
     application_service_crypto_hs_token: optionalEnvironmentValue(
       process.env.MATRIX_APPLICATION_SERVICE_CRYPTO_HS_TOKEN,
     ),
+    application_service_crypto_release_token: optionalEnvironmentValue(
+      process.env.MATRIX_APPLICATION_SERVICE_CRYPTO_RELEASE_TOKEN,
+    ),
     calendar_gateway_rate_limit_requests: toNumber(
       process.env.MATRIX_CALENDAR_GATEWAY_RATE_LIMIT_REQUESTS,
       120,
@@ -539,6 +542,9 @@ export const ValidationSchema = Joi.object({
   MATRIX_APPLICATION_SERVICE_TOKEN: Joi.string().empty(''),
   MATRIX_APPLICATION_SERVICE_USER_ID: Joi.string().empty(''),
   MATRIX_APPLICATION_SERVICE_CRYPTO_HS_TOKEN: Joi.string().empty('').min(16),
+  MATRIX_APPLICATION_SERVICE_CRYPTO_RELEASE_TOKEN: Joi.string()
+    .empty('')
+    .min(16),
   MATRIX_CALENDAR_GATEWAY_RATE_LIMIT_REQUESTS: Joi.number()
     .integer()
     .min(1)

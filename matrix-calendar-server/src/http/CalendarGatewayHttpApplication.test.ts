@@ -131,6 +131,8 @@ const appserviceRuntime = {
   start: async () => ({
     transactions: { process: appserviceTransactionProcess },
   }),
+  canAdmitIngress: jest.fn(() => true),
+  canProcessIngress: jest.fn(() => true),
   beginIngress: jest.fn(),
   endIngress: jest.fn(),
   rejectIngress: jest.fn(),
@@ -144,6 +146,7 @@ const appserviceRuntime = {
         getOrThrow: () => ({
           ...appConfiguration,
           application_service_crypto_hs_token: 'homeserver-test-token',
+          application_service_crypto_release_token: 'operator-test-token',
         }),
       },
     },
@@ -179,6 +182,9 @@ describe('calendar gateway HTTP middleware setup', () => {
   beforeEach(async () => {
     fetch.resetMocks();
     fetch.enableMocks();
+    appserviceRuntime.canAdmitIngress.mockReturnValue(true);
+    appserviceRuntime.canProcessIngress.mockReturnValue(true);
+    appserviceTransactionProcess.mockResolvedValue(undefined);
     configService.getOrThrow.mockClear().mockReturnValue(appConfiguration);
     authMiddlewareUse
       .mockClear()
@@ -366,6 +372,13 @@ describe('calendar gateway HTTP middleware setup', () => {
       '123',
       JSON.parse(body),
     );
+    expect(authMiddlewareUse).not.toHaveBeenCalled();
+    const invalidRelease = await send(
+      'POST',
+      '/_matrix/app/v1/crypto/release/',
+      { Authorization: 'Bearer operator-test-token' },
+    );
+    expect(invalidRelease.statusCode).toBe(404);
     expect(authMiddlewareUse).not.toHaveBeenCalled();
   });
 

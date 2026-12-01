@@ -331,14 +331,24 @@ const appserviceCryptoRuntimeFactory: FactoryProvider<AppserviceCryptoRuntime | 
   {
     provide: ModuleProviderToken.APPSERVICE_CRYPTO_RUNTIME,
     useFactory: (config: IAppConfiguration, store: RoomReminderStore) => {
-      if (!config.application_service_crypto_hs_token) return null;
       if (
+        !config.application_service_crypto_hs_token &&
+        !config.application_service_crypto_release_token
+      )
+        return null;
+      if (
+        !config.application_service_crypto_hs_token ||
+        !config.application_service_crypto_release_token ||
         !config.enable_crypto ||
         config.room_calendar_principal_mode !== 'appservice' ||
         !config.application_service_token ||
         !config.application_service_user_id ||
         config.application_service_crypto_hs_token ===
           config.application_service_token ||
+        config.application_service_crypto_release_token ===
+          config.application_service_token ||
+        config.application_service_crypto_release_token ===
+          config.application_service_crypto_hs_token ||
         !(store instanceof PostgresRoomReminderStore)
       ) {
         throw new Error('Appservice crypto configuration is invalid');

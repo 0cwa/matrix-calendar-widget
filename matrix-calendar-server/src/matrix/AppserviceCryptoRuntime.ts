@@ -23,9 +23,22 @@ import { CryptoCompatibleMatrixClient } from './CryptoCompatibleMatrixClient';
 
 export class AppserviceCryptoRuntime {
   private readonly device: AppserviceCryptoDevice;
-  private readonly rejectedIngress = new Set<string>();
+  private readonly rejectedIngress = new Map<string, number>();
   private ingressOverflow = false;
   private pendingIngress = 0;
+  private deliveryReleased = false;
+
+  isDeliveryReleased(): boolean {
+    return this.deliveryReleased;
+  }
+
+  async releaseAfterCatchup(): Promise<boolean> {
+    const { transactions } = await this.start();
+    if (!this.isIngressHealthy() || !transactions.hasReceivedTransaction())
+      return false;
+    this.deliveryReleased = true;
+    return true;
+  }
 
   beginIngress(): void {
     this.pendingIngress++;
@@ -34,14 +47,37 @@ export class AppserviceCryptoRuntime {
     this.pendingIngress--;
   }
 
-  rejectIngress(id: string): void {
-    if (this.rejectedIngress.size >= 128 && !this.rejectedIngress.has(id))
-      this.ingressOverflow = true;
-    else this.rejectedIngress.add(id);
+  rejectIngress(id: string, sequence: number): void {
+    this.deliveryReleased = false;
+    const existing = this.rejectedIngress.get(id);
+    if (existing !== undefined)
+      this.rejectedIngress.set(id, Math.min(existing, sequence));
+    else if (this.rejectedIngress.size >= 128) this.ingressOverflow = true;
+    else this.rejectedIngress.set(id, sequence);
+  }
+
+  canAdmitIngress(id: string): boolean {
+    if (this.ingressOverflow) return false;
+    const first = this.firstRejected();
+    return !first || first.id === id;
+  }
+
+  canProcessIngress(id: string, sequence: number): boolean {
+    if (this.ingressOverflow) return false;
+    const first = this.firstRejected();
+    return !first || first.id === id || sequence < first.sequence;
   }
 
   confirmIngress(id: string): void {
     this.rejectedIngress.delete(id);
+  }
+
+  private firstRejected(): { id: string; sequence: number } | undefined {
+    let first: { id: string; sequence: number } | undefined;
+    for (const [id, sequence] of this.rejectedIngress) {
+      if (!first || sequence < first.sequence) first = { id, sequence };
+    }
+    return first;
   }
 
   isIngressHealthy(): boolean {

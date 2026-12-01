@@ -515,6 +515,7 @@ describe('MatrixAppServiceReminderTransport', () => {
     const isIngressHealthy = jest.fn().mockReturnValue(true);
     const appserviceCrypto = {
       isIngressHealthy,
+      isDeliveryReleased: () => true,
       start: async () => ({
         client: {
           accessToken: 'device-token',

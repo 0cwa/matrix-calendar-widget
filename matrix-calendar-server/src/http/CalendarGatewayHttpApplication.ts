@@ -62,6 +62,7 @@ export async function createCalendarGatewayHttpApplication(
     if (!runtime) throw new Error('Appservice crypto runtime unavailable');
     const gateway = new AppserviceCryptoGateway(
       appConfig.application_service_crypto_hs_token,
+      appConfig.application_service_crypto_release_token!,
       runtime,
     );
     app.use(gateway.use.bind(gateway));

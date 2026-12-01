@@ -59,13 +59,18 @@ export class AppserviceCryptoClient {
           }
         }),
       );
-      const uninitialized = files.every((file) => file === undefined);
-      if (
-        uninitialized
-          ? !allowUninitialized
-          : files.some((file) => !file?.isFile() || file.size === 0)
-      )
+      // The SDK may create its metadata file before the Rust database exists.
+      // Resume that partial stage only after proving the server has no device keys.
+      const uninitialized = files[1] === undefined;
+      if (uninitialized) {
+        if (
+          !allowUninitialized ||
+          (files[0] && (!files[0].isFile() || files[0].size === 0))
+        )
+          throw new Error();
+      } else if (files.some((file) => !file?.isFile() || file.size === 0)) {
         throw new Error();
+      }
       const cryptoStore = new RustSdkCryptoStorageProvider(cryptoPath);
       const storedDevice = await cryptoStore.getDeviceId();
       if (
