@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { AppserviceCryptoRuntime } from '../matrix/AppserviceCryptoRuntime';
 import {
   MatrixAppServiceReminderTransport,
   MatrixReminderTransportError,
@@ -502,6 +503,297 @@ describe('MatrixAppServiceReminderTransport', () => {
       `${basePath}/state/m.room.encryption/`,
       `${basePath}/send/m.room.message/mcal-reminder-${'c'.repeat(64)}`,
     ]);
+  });
+
+  it('encrypts with the appservice device and sends retries under the device token', async () => {
+    const encrypt = jest.fn().mockResolvedValue({
+      algorithm: 'm.megolm.v1.aes-sha2',
+      ciphertext: 'ciphertext',
+    });
+    const refreshDeviceLists = jest.fn().mockResolvedValue(undefined);
+    const storeRoom = jest.fn().mockResolvedValue(undefined);
+    const isIngressHealthy = jest.fn().mockReturnValue(true);
+    const appserviceCrypto = {
+      beginSend: jest.fn().mockImplementation(async () => {
+        if (!isIngressHealthy()) throw new Error('ingress pending');
+      }),
+      finishSend: jest.fn().mockResolvedValue(undefined),
+      isIngressHealthy,
+      isDeliveryReleased: () => true,
+      start: async () => ({
+        client: {
+          accessToken: 'device-token',
+          cryptoStore: {
+            getRoom: async () => ({ algorithm: 'm.megolm.v1.aes-sha2' }),
+            storeRoom,
+          },
+          getUserId: async () => senderUserId,
+          crypto: {
+            isRoomEncrypted: async () => true,
+            encryptRoomEvent: encrypt,
+          },
+        },
+        transactions: {
+          hasReceivedTransaction: () => true,
+          refreshDeviceLists,
+          runExclusive: async (action: () => Promise<unknown>) => action(),
+        },
+      }),
+    } as unknown as AppserviceCryptoRuntime;
+    const json = (value: unknown) =>
+      new Response(JSON.stringify(value), { status: 200 });
+    const makeFetch = (
+      joined: () => Promise<Response> = async () =>
+        json({ joined: { [senderUserId]: {} } }),
+    ) =>
+      createFetchMock()
+        .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }))
+        .mockResolvedValueOnce(json({ joined: { [senderUserId]: {} } }))
+        .mockResolvedValueOnce(
+          json({ users: { [senderUserId]: 100 }, notifications: { room: 0 } }),
+        )
+        .mockResolvedValueOnce(json({ room_version: '10' }))
+        .mockResolvedValueOnce(json({ algorithm: 'm.megolm.v1.aes-sha2' }))
+        .mockImplementationOnce(joined)
+        .mockResolvedValueOnce(json({ event_id: '$sent' }));
+    const fetchMock = makeFetch();
+    const transport = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      fetchMock,
+    );
+    const message = {
+      type: 'm.room.message' as const,
+      content: {
+        msgtype: 'm.text' as const,
+        body: 'Reminder',
+        'm.mentions': { room: true as const },
+      },
+    };
+    const transactionId = `mcal-reminder-${'a'.repeat(64)}`;
+    await expect(
+      transport.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).resolves.toBe('sent');
+    expect(
+      (appserviceCrypto.beginSend as jest.Mock).mock.invocationCallOrder[0],
+    ).toBeLessThan(encrypt.mock.invocationCallOrder[0]);
+    expect(
+      (appserviceCrypto.finishSend as jest.Mock).mock.invocationCallOrder[0],
+    ).toBeGreaterThan(fetchMock.mock.invocationCallOrder[6]);
+    expect(refreshDeviceLists).toHaveBeenCalledWith([senderUserId]);
+    expect(storeRoom).toHaveBeenCalledWith(roomId, {
+      algorithm: 'm.megolm.v1.aes-sha2',
+      rotation_period_msgs: 1,
+    });
+    const [url, init] = fetchMock.mock.calls[6];
+    expect(new URL(String(url)).searchParams.has('user_id')).toBe(false);
+    expect(new Headers(init?.headers).get('Authorization')).toBe(
+      'Bearer device-token',
+    );
+    expect(String(url)).toContain(`/send/m.room.encrypted/${transactionId}`);
+    expect(JSON.stringify(init?.body)).not.toContain('Reminder');
+    refreshDeviceLists.mockImplementationOnce(async () => {
+      isIngressHealthy.mockReturnValue(false);
+    });
+    const interruptedFetch = makeFetch();
+    const interrupted = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      interruptedFetch,
+    );
+    await expect(
+      interrupted.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toMatchObject({ code: 'authorization-denied' });
+    expect(interruptedFetch).toHaveBeenCalledTimes(6);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(2);
+    isIngressHealthy.mockReturnValue(true);
+    encrypt.mockRejectedValueOnce(new Error('private error'));
+    const failedFetch = makeFetch();
+    const failed = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      failedFetch,
+    );
+    await expect(
+      failed.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toMatchObject({ code: 'request-failed' });
+    expect(failedFetch).toHaveBeenCalledTimes(6);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(3);
+    const before = (appserviceCrypto.beginSend as jest.Mock).mock.calls.length;
+    const preSendFailure = makeFetch(async () => {
+      throw new Error('offline');
+    });
+    const failedBeforeCrypto = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      preSendFailure,
+    );
+    await expect(
+      failedBeforeCrypto.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toThrow();
+    expect(appserviceCrypto.beginSend).toHaveBeenCalledTimes(before);
+    const ingressRace = makeFetch(async () => {
+      isIngressHealthy.mockReturnValue(false);
+      return json({ joined: { [senderUserId]: {} } });
+    });
+    const interruptedBeforeCrypto = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      ingressRace,
+    );
+    await expect(
+      interruptedBeforeCrypto.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toThrow();
+    expect(ingressRace).toHaveBeenCalledTimes(6);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(3);
+    isIngressHealthy.mockReturnValue(true);
+    const deniedFetch = makeFetch();
+    const denied = new MatrixAppServiceReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        applicationServiceToken: token,
+        applicationServiceSenderUserId: senderUserId,
+        principalIdentityProvider,
+        appserviceCrypto,
+      },
+      createRuntime(),
+      deniedFetch,
+    );
+    await expect(
+      denied.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => false,
+      ),
+    ).rejects.toThrow();
+    expect(deniedFetch).toHaveBeenCalledTimes(6);
+    expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(4);
+
+    const cancelDuringEncryption = async (loseOwner: boolean) => {
+      let resolveEncryption!: (value: {
+        algorithm: string;
+        ciphertext: string;
+      }) => void;
+      let started!: () => void;
+      const active = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      encrypt.mockImplementationOnce(() => {
+        started();
+        return new Promise((resolve) => {
+          resolveEncryption = resolve;
+        });
+      });
+      if (loseOwner)
+        (appserviceCrypto.finishSend as jest.Mock).mockRejectedValueOnce(
+          new Error('owner lost'),
+        );
+      const fetch = makeFetch();
+      const transport = new MatrixAppServiceReminderTransport(
+        {
+          homeserverUrl: 'https://matrix.example.test',
+          applicationServiceToken: token,
+          applicationServiceSenderUserId: senderUserId,
+          principalIdentityProvider,
+          appserviceCrypto,
+        },
+        createRuntime(),
+        fetch,
+      );
+      const controller = new AbortController();
+      const send = transport.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        controller.signal,
+        async () => true,
+      );
+      await active;
+      controller.abort();
+      await expect(send).rejects.toThrow();
+      const beforeFinish = (appserviceCrypto.finishSend as jest.Mock).mock.calls
+        .length;
+      resolveEncryption({
+        algorithm: 'm.megolm.v1.aes-sha2',
+        ciphertext: 'ciphertext',
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(appserviceCrypto.finishSend).toHaveBeenCalledTimes(
+        beforeFinish + 1,
+      );
+      expect(fetch).toHaveBeenCalledTimes(6);
+    };
+    await cancelDuringEncryption(false);
+    await cancelDuringEncryption(true);
   });
 
   it('does not send to encrypted rooms, changed bindings, or a different runtime identity', async () => {

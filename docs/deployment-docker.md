@@ -352,8 +352,8 @@ application-service identity. On Synapse, install a registration through its
 supported `app_service_config_files` setting. This example has a deliberately
 narrow exclusive namespace and no event-delivery URL: the Matrix
 application-service spec allows `url: null` when no traffic needs to be sent
-to the service, and this gateway does not implement an application-service
-transaction endpoint. See the [Matrix registration specification](https://spec.matrix.org/latest/application-service-api/#registration)
+to the service. Encrypted appservice reminders require the transaction ingress
+described below. See the [Matrix registration specification](https://spec.matrix.org/latest/application-service-api/#registration)
 and [Synapse registration instructions](https://element-hq.github.io/synapse/latest/application_services.html).
 
 ```yaml
@@ -379,6 +379,82 @@ access token; do not substitute either application-service token for it.
 Apply the registration through the homeserver operator's supported process
 and restart or reload the isolated acceptance homeserver before testing it.
 Do not hand-edit managed homeserver configuration.
+
+For encrypted reminders in appservice mode, the homeserver must deliver crypto
+transactions to the gateway. Use a private, authenticated route from Synapse to
+the gateway and set the registration `url` to that gateway origin. Enable
+`org.matrix.msc3202: true` and `de.sorunome.msc2409.push_ephemeral: true` in
+the registration, and set Synapse's `experimental_features` options
+`msc3202_transaction_extensions` and `msc2409_to_device_messages_enabled` to
+`true`. Configure Synapse to send the `hs_token` in the Authorization header,
+not a URL query. Set `MATRIX_APPLICATION_SERVICE_CRYPTO_HS_TOKEN` to the same
+distinct `hs_token`. Set `MATRIX_APPLICATION_SERVICE_CRYPTO_RELEASE_TOKEN` to
+a separate high-entropy operator secret, enable `ENABLE_CRYPTO`, and keep the
+normal reminder gates independent. The release token must differ from both
+application-service tokens. The registered service user must already exist; the
+gateway checks that its device token resolves to the exact user and device
+before using it.
+Every server start places encrypted appservice delivery on hold, even if the
+reminder delivery gate remains enabled. After the gateway processes a new
+homeserver transaction, coordinate with the homeserver operator to confirm
+pending appservice transactions have drained. An already completed retry does
+not count, and a new transaction alone does not prove the backlog is drained.
+Then use a secret-safe client over the private gateway route to send an empty
+`POST /_matrix/app/v1/crypto/release` with the release token in the
+`Authorization: Bearer` header. Never put this token in the URL, shell history,
+or logs. The endpoint returns 204 when the hold is released and 409 if ingress
+is not ready. A failed or rejected transaction restores the hold; after its
+ordered retry and confirmation that the backlog has drained, release again. If
+more than 128 distinct rejected transactions cannot
+be tracked, delivery remains blocked until restart and the recovery procedure below. The sender refreshes the current
+device list and uses a new outbound room key for each message. Membership or
+device changes between the last refresh and key sharing can still race a send;
+key rotation does not eliminate that interval. Requests are limited to 2 MiB; configure the homeserver and proxy accordingly.
+
+An unclean shutdown or a shutdown with rejected transactions leaves a durable
+recovery hold. Stop all other service replicas and reconcile the homeserver's
+pending appservice queue before using the operator token on
+`POST /_matrix/app/v1/crypto/recover`. Send JSON containing exactly
+`{"expected_transaction_id":"<oldest-pending-id>"}` when transactions remain,
+or `{"no_pending":true}` only when the queue is known to be empty. The gateway accepts only that transaction, then holds ingress again. Repeat
+with each remaining transaction in homeserver queue order, and finally send
+`{"no_pending":true}` after verifying the queue is empty. The gateway does not
+discard the homeserver queue. Follow the ordinary drain and release procedure
+above. The operator must establish the correct ordering externally from the
+homeserver's own queue and operational records: this gateway does not expose a
+homeserver catch-up barrier or reconstruct an overloaded request that was never
+committed. If that ordering or an empty queue cannot be established, keep ingress
+held. If a crypto
+update was interrupted, recovery returns 409 and the gateway keeps ingress held;
+restore a known-consistent, stopped-server backup of both the crypto directory
+and reminder database and reconcile the homeserver queue and any messages sent
+since that backup, including acknowledged inbound transactions, device-key
+uploads and accepted reminders. Stop the former process and ensure its in-flight
+work has settled before reconciling. A restored backup cannot itself recreate an
+update that the homeserver already acknowledged; if the missing updates cannot
+be recovered or otherwise reconciled, keep delivery disabled. An SDK
+initialization interrupted by loss of ownership or an
+encrypted send interrupted before completion also leaves this hold, including a
+failed HTTP send whose outcome is uncertain. Settled failures before the send
+request clear the marker while the same owner remains active. Never clear
+database fences manually. A clean shutdown with no pending or rejected transactions
+allows the next process to start normally, subject to the delivery hold.
+
+Persist the entire appservice crypto directory beneath `STORAGE_FILE_DATA_PATH`
+and `CRYPTO_DATA_PATH`. It includes a device access token and private keys;
+transaction state is in the reminder database. Restrict access and include both
+in encrypted backups. Stop the server before taking or restoring a consistent
+copy of the directory and database. Missing or mismatched device state fails
+closed; do not recreate the store under an existing device. Enrollment
+reserves database state before login. If login may have succeeded but its
+credential was not saved, enrollment remains pending and requires operator
+reconciliation with the homeserver; the server will not repeat the ambiguous
+login. A device reset changes the token used for Matrix transaction IDs, so
+reconcile pending reminders before a reset to avoid duplicate delivery. The backup coordinator's
+small file allowlist is not a complete backup of this directory. Reminder
+schema migration 6 adds the appservice crypto tables; stop older server
+instances before upgrading. Rollback to a server that only supports schema 5
+requires a planned, consistent database and crypto-directory restore.
 
 For room collections in this mode, use the service user's Radicale home. The
 authorized operator obtains a short-lived OpenID proof for that exact user by

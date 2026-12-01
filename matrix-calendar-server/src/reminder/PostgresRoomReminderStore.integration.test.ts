@@ -14,8 +14,14 @@
  * limitations under the License.
  */
 
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
+import express from 'express';
+import { request, Server } from 'node:http';
+import { AddressInfo } from 'node:net';
+import path from 'node:path';
 import postgres from 'postgres';
+import { AppserviceCryptoGateway } from '../matrix/AppserviceCryptoGateway';
+import { AppserviceCryptoRuntime } from '../matrix/AppserviceCryptoRuntime';
 import {
   createReminderDeliveryKey,
   PostgresRoomReminderStore,
@@ -119,6 +125,10 @@ async function waitForQueryActivity(
 describeWithDatabase('PostgresRoomReminderStore integration', () => {
   const roomId = `!reminder-store-${randomUUID()}:example.test`;
   const calendarId = 'room-calendar';
+  const cryptoDeviceKey = createHash('sha256').update(roomId).digest('hex');
+  const pendingDeviceKey = createHash('sha256')
+    .update(roomId + '-pending')
+    .digest('hex');
   let sql: ReturnType<typeof postgres>;
   let store: PostgresRoomReminderStore;
   let initialized = false;
@@ -135,6 +145,10 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
     if (sql) {
       try {
         if (initialized) {
+          await sql`DELETE FROM matrix_calendar.appservice_crypto_transactions WHERE device_key = ${cryptoDeviceKey}`;
+          await sql`DELETE FROM matrix_calendar.appservice_crypto_devices WHERE device_key = ${cryptoDeviceKey}`;
+          await sql`DELETE FROM matrix_calendar.appservice_crypto_devices WHERE device_key = ${pendingDeviceKey}`;
+          await sql`DELETE FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${cryptoDeviceKey}`;
           await sql`
             DELETE FROM matrix_calendar.reminder_deliveries
             WHERE room_id = ${roomId}
@@ -287,6 +301,7 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
       { version: 3 },
       { version: 4 },
       { version: 5 },
+      { version: 6 },
     ]);
     await store.deleteConfiguration(legacy);
   });
@@ -596,6 +611,226 @@ describeWithDatabase('PostgresRoomReminderStore integration', () => {
     ]);
     expect(choices.filter(Boolean)).toHaveLength(1);
     await store.releaseDeliveryClaim(claim.deliveryKey, claim.claimToken);
+  });
+
+  it('retains pending device enrollment and activates it only once', async () => {
+    expect(
+      await store.getAppserviceCryptoDeviceId(pendingDeviceKey),
+    ).toBeUndefined();
+    await store.reserveAppserviceCryptoDevice(pendingDeviceKey);
+    expect(await store.getAppserviceCryptoDeviceId(pendingDeviceKey)).toBe('');
+    await expect(
+      store.reserveAppserviceCryptoDevice(pendingDeviceKey),
+    ).rejects.toThrow();
+    await store.activateAppserviceCryptoDevice(pendingDeviceKey, 'DEVICE');
+    expect(await store.getAppserviceCryptoDeviceId(pendingDeviceKey)).toBe(
+      'DEVICE',
+    );
+    await expect(
+      store.activateAppserviceCryptoDevice(pendingDeviceKey, 'OTHER'),
+    ).rejects.toThrow();
+    await expect(
+      store.createAppserviceCryptoTransactionStore(
+        pendingDeviceKey,
+        'DEVICE',
+        false,
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it('retains old appservice transaction identities and device state across restart', async () => {
+    const deviceKey = cryptoDeviceKey;
+    expect(await store.beginAppserviceCryptoIngressSession(deviceKey)).toBe(
+      true,
+    );
+    const crypto = await store.createAppserviceCryptoTransactionStore(
+      deviceKey,
+      'DEVICE',
+      true,
+    );
+    expect(await store.beginAppserviceCryptoIngressSession(deviceKey)).toBe(
+      false,
+    );
+    await crypto.begin('interrupted');
+    expect(await store.canRecoverAppserviceCryptoIngress(deviceKey)).toBe(
+      false,
+    );
+    await expect(crypto.begin('later')).rejects.toThrow();
+    await crypto.complete('interrupted', {}, []);
+    expect(await store.canRecoverAppserviceCryptoIngress(deviceKey)).toBe(true);
+    for (let index = 0; index < 1100; index++) {
+      await crypto.begin(`transaction-${index}`);
+      await crypto.complete(
+        `transaction-${index}`,
+        { signed_curve25519: index },
+        [],
+      );
+    }
+    await store.endAppserviceCryptoIngressSession(deviceKey);
+    await store.releaseCryptoOwnership();
+    expect(await store.beginAppserviceCryptoIngressSession(deviceKey)).toBe(
+      true,
+    );
+    const restored = await store.createAppserviceCryptoTransactionStore(
+      deviceKey,
+      'DEVICE',
+      false,
+    );
+    expect(await restored.isComplete('transaction-0')).toBe(true);
+    expect(await restored.isComplete('transaction-1099')).toBe(true);
+    expect(await restored.isComplete('unknown')).toBe(false);
+    expect(await restored.loadKeyState()).toEqual({
+      counts: { signed_curve25519: 1099 },
+      fallback: [],
+    });
+    await expect(
+      store.createAppserviceCryptoTransactionStore(deviceKey, 'OTHER', false),
+    ).rejects.toThrow();
+    await expect(
+      store.createAppserviceCryptoTransactionStore(deviceKey, 'DEVICE', true),
+    ).rejects.toThrow();
+    await store.releaseCryptoOwnership();
+  });
+
+  it('fences replacement owners when a send is active and the lock connection is lost', async () => {
+    const key = createHash('sha256').update(randomUUID()).digest('hex');
+    const firstSql = createTestPostgresClient();
+    const secondSql = createTestPostgresClient();
+    const first = new PostgresRoomReminderStore(firstSql);
+    const second = new PostgresRoomReminderStore(secondSql);
+    try {
+      expect(await first.beginAppserviceCryptoIngressSession(key)).toBe(true);
+      expect(await second.beginAppserviceCryptoIngressSession(key)).toBe(false);
+      expect(await second.canRecoverAppserviceCryptoIngress(key)).toBe(false);
+      await first.beginAppserviceCryptoSend(key);
+      const pid = (first as unknown as { cryptoOwner: { pid: number } })
+        .cryptoOwner.pid;
+      await sql`SELECT pg_terminate_backend(${pid})`;
+      expect(await second.beginAppserviceCryptoIngressSession(key)).toBe(false);
+      expect(await second.canRecoverAppserviceCryptoIngress(key)).toBe(false);
+      await expect(first.finishAppserviceCryptoSend(key)).rejects.toThrow();
+      await expect(
+        first.endAppserviceCryptoIngressSession(key),
+      ).rejects.toThrow();
+      const [row] =
+        await sql`SELECT dirty, send_inflight FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${key}`;
+      expect(row).toMatchObject({ dirty: true, send_inflight: true });
+    } finally {
+      await first.onApplicationShutdown().catch(() => undefined);
+      await second.onApplicationShutdown().catch(() => undefined);
+      await sql`DELETE FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${key}`;
+    }
+  });
+
+  it('holds HTTP ingress across an unclean restart until the earliest rejected transaction is reconciled', async () => {
+    const user = `@recovery-${randomUUID()}:example.test`;
+    const makeRuntime = () =>
+      new AppserviceCryptoRuntime(
+        'https://matrix.example.test',
+        user,
+        'token',
+        '/unused',
+        store,
+      );
+    const original = makeRuntime();
+    const key = path.basename(
+      (original as unknown as { device: { directory: string } }).device
+        .directory,
+    );
+    const makeServer = async (runtime: AppserviceCryptoRuntime) => {
+      const gateway = new AppserviceCryptoGateway(
+        'homeserver-token',
+        'operator-token',
+        runtime,
+      );
+      const app = express();
+      app.use(gateway.use.bind(gateway));
+      return new Promise<Server>((resolve) => {
+        const server = app.listen(0, '127.0.0.1', () => resolve(server));
+      });
+    };
+    const send = (server: Server, id: string, recovery = false) =>
+      new Promise<number>((resolve, reject) => {
+        const req = request(
+          {
+            hostname: '127.0.0.1',
+            port: (server.address() as AddressInfo).port,
+            method: recovery ? 'POST' : 'PUT',
+            path: recovery
+              ? '/_matrix/app/v1/crypto/recover'
+              : `/_matrix/app/v1/transactions/${id}`,
+            headers: {
+              authorization: recovery
+                ? 'Bearer operator-token'
+                : 'Bearer homeserver-token',
+              'content-type': 'application/json',
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode!));
+          },
+        );
+        req.on('error', reject);
+        req.end(
+          recovery
+            ? JSON.stringify({ expected_transaction_id: id })
+            : '{"events":[]}',
+        );
+      });
+    let firstServer: Server | undefined;
+    let secondServer: Server | undefined;
+    try {
+      await original.initializeIngressFence();
+      // Simulate rejection at the queue boundary, then a process exit without shutdown hooks.
+      original.rejectIngress('B', 33);
+      firstServer = await makeServer(original);
+      expect(await send(firstServer, 'C')).toBe(503);
+      await new Promise<void>((resolve, reject) =>
+        firstServer!.close((e) => (e ? reject(e) : resolve())),
+      );
+      firstServer = undefined;
+      await store.releaseCryptoOwnership();
+      const restarted = makeRuntime();
+      await restarted.initializeIngressFence();
+      const process = jest.fn().mockResolvedValue(undefined);
+      jest
+        .spyOn(restarted, 'start')
+        .mockResolvedValue({ transactions: { process } } as never);
+      secondServer = await makeServer(restarted);
+      expect(await send(secondServer, 'D')).toBe(503);
+      expect(await send(secondServer, 'C')).toBe(503);
+      expect(await send(secondServer, 'B', true)).toBe(204);
+      expect(await send(secondServer, 'C')).toBe(503);
+      expect(await send(secondServer, 'B')).toBe(200);
+      expect(await send(secondServer, 'D')).toBe(503);
+      expect(await send(secondServer, 'C', true)).toBe(204);
+      expect(await send(secondServer, 'C')).toBe(200);
+      expect(await send(secondServer, 'D', true)).toBe(204);
+      expect(await send(secondServer, 'D')).toBe(200);
+      expect(process.mock.calls.map(([id]) => id)).toEqual(['B', 'C', 'D']);
+      expect(await restarted.recoverAfterUnclean(null)).toBe(true);
+      restarted.onModuleDestroy();
+      await new Promise<void>((resolve, reject) =>
+        secondServer!.close((e) => (e ? reject(e) : resolve())),
+      );
+      secondServer = undefined;
+      await restarted.onApplicationShutdown();
+      await store.releaseCryptoOwnership();
+      expect(await store.beginAppserviceCryptoIngressSession(key)).toBe(true);
+      await store.endAppserviceCryptoIngressSession(key);
+      await store.releaseCryptoOwnership();
+    } finally {
+      if (firstServer)
+        await new Promise<void>((resolve) =>
+          firstServer!.close(() => resolve()),
+        );
+      if (secondServer)
+        await new Promise<void>((resolve) =>
+          secondServer!.close(() => resolve()),
+        );
+      await sql`DELETE FROM matrix_calendar.appservice_crypto_ingress_sessions WHERE device_key = ${key}`;
+    }
   });
 
   it('pins pending and claimed v4 deliveries to their original plaintext endpoint', async () => {

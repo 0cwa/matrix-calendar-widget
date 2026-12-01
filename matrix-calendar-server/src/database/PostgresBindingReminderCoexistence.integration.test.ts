@@ -228,7 +228,7 @@ async function expectBothSchemasOwnedByRole(
     ORDER BY schema
   `;
   expect(versions).toEqual([
-    { schema: 'matrix_calendar', version: 5, version_count: 5 },
+    { schema: 'matrix_calendar', version: 6, version_count: 6 },
     { schema: 'matrix_calendar_bindings', version: 1, version_count: 1 },
   ]);
 }
@@ -275,7 +275,7 @@ async function expectAllStoreSchemasOwnedByRole(
     ORDER BY schema
   `;
   expect(versions).toEqual([
-    { schema: 'matrix_calendar', version: 5, version_count: 5 },
+    { schema: 'matrix_calendar', version: 6, version_count: 6 },
     { schema: 'matrix_calendar_bindings', version: 1, version_count: 1 },
     {
       schema: 'matrix_calendar_private_clients',
@@ -387,7 +387,7 @@ async function closeCombinedPostgresStores(
 ): Promise<void> {
   await Promise.all([
     stores.bindingSql.end({ timeout: 5 }),
-    stores.reminderSql.end({ timeout: 5 }),
+    stores.reminder.onApplicationShutdown(),
     stores.privateClientSql.end({ timeout: 5 }),
   ]);
 }
@@ -395,6 +395,7 @@ async function closeCombinedPostgresStores(
 describeWithDatabase('shared PostgreSQL binding and reminder database', () => {
   let bindingSql: ReturnType<typeof postgres>;
   let reminderSql: ReturnType<typeof postgres>;
+  let reminderStore: PostgresRoomReminderStore | undefined;
   let initialized = false;
 
   beforeAll(async () => {
@@ -419,17 +420,22 @@ describeWithDatabase('shared PostgreSQL binding and reminder database', () => {
   afterAll(async () => {
     if (!bindingSql && !reminderSql) return;
     try {
-      if (initialized) await resetOwnedSchemas(bindingSql);
+      if (reminderStore) await reminderStore.onApplicationShutdown();
     } finally {
-      await Promise.all([
-        bindingSql?.end({ timeout: 5 }),
-        reminderSql?.end({ timeout: 5 }),
-      ]);
+      try {
+        if (initialized) await resetOwnedSchemas(bindingSql);
+      } finally {
+        await Promise.all([
+          bindingSql?.end({ timeout: 5 }),
+          reminderStore ? undefined : reminderSql?.end({ timeout: 5 }),
+        ]);
+      }
     }
   });
 
   it('supports both migration orders and restores both adapters from one custom dump', async () => {
     const reminder = new PostgresRoomReminderStore(reminderSql);
+    reminderStore = reminder;
     const binding = new PostgresRoomCalendarBindingStore(bindingSql);
 
     for (const order of [
@@ -466,6 +472,22 @@ describeWithDatabase('shared PostgreSQL binding and reminder database', () => {
         reminderState.calendarId,
       ),
     ).toEqual([persistedReminderState]);
+
+    const deviceKey = createHash('sha256').update(id).digest('hex');
+    expect(await reminder.beginAppserviceCryptoIngressSession(deviceKey)).toBe(
+      true,
+    );
+    const cryptoStore = await reminder.createAppserviceCryptoTransactionStore(
+      deviceKey,
+      'DEVICE',
+      true,
+    );
+    await cryptoStore.begin('synthetic-transaction');
+    await cryptoStore.complete(
+      'synthetic-transaction',
+      { signed_curve25519: 3 },
+      [],
+    );
 
     const bindingState = {
       roomId: `!coexist-binding-${id}:example.test`,
@@ -512,6 +534,19 @@ describeWithDatabase('shared PostgreSQL binding and reminder database', () => {
       const restoredReminder = new PostgresRoomReminderStore(reminderSql);
       const restoredBinding = new PostgresRoomCalendarBindingStore(bindingSql);
       await expectBothSchemasOwnedByRole(bindingSql);
+      const restoredCrypto =
+        await restoredReminder.createAppserviceCryptoTransactionStore(
+          deviceKey,
+          'DEVICE',
+          false,
+        );
+      await expect(
+        restoredCrypto.isComplete('synthetic-transaction'),
+      ).resolves.toBe(true);
+      await expect(restoredCrypto.loadKeyState()).resolves.toEqual({
+        counts: { signed_curve25519: 3 },
+        fallback: [],
+      });
       await expect(
         restoredReminder.listConfigurations(
           reminderState.roomId,

@@ -145,8 +145,7 @@ The bounded scheduler and native sender also require
 the default-off `ROOM_CALENDAR_REMINDER_DELIVERY_ENABLED` gate. The separate
 settings API gate is `MATRIX_CALENDAR_REMINDER_CONFIGURATION_ENABLED`. Native
 scheduled delivery checks current room state and mention permission before sending.
-Encrypted delivery requires a crypto-enabled bot-account principal and SDK-confirmed
-encryption; unknown state or unavailable crypto denies delivery. Matrix does not make a
+Encrypted delivery requires an SDK-ready crypto device for the selected principal; unknown state or unavailable crypto denies delivery. Matrix does not make a
 plaintext send atomic with enabling encryption: if encryption is enabled after the final
 state check, a plaintext reminder can still reach the room. Operators must pause reminder
 delivery while changing a room to encrypted. Source contracts do not establish a production database endpoint's readiness. See [app.module.ts](../matrix-calendar-server/src/app.module.ts),
@@ -311,8 +310,8 @@ encrypted room cannot be confirmed.
 Scheduled whole-room reminders remain behind
 `ROOM_CALENDAR_REMINDER_DELIVERY_ENABLED`. The bounded scheduler rechecks the
 current binding, canonical event/alarm, encryption state, and room-mention
-power before sending; its native transport refuses encrypted or unknown room
-state. Stable Matrix transaction IDs and PostgreSQL claims support retry
+power before sending; encrypted delivery requires a ready sender and unknown room
+state is denied. Stable Matrix transaction IDs and PostgreSQL claims support retry
 coordination but do not guarantee exactly-once delivery. The scheduler assumes
 a single service replica; its limits are not a distributed quota or production
 capacity proof.

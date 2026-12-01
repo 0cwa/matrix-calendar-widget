@@ -15,6 +15,7 @@
  */
 
 import type { MatrixClient } from 'matrix-bot-sdk';
+import type { AppserviceCryptoRuntime } from '../matrix/AppserviceCryptoRuntime';
 import { isCanonicalMatrixRoomId } from '../service/RoomCalendarBindingResolver';
 import type {
   RoomCalendarPrincipalIdentity,
@@ -52,6 +53,7 @@ export type MatrixAppServiceReminderTransportOptions = Readonly<{
   homeserverUrl: string;
   applicationServiceToken: string;
   applicationServiceSenderUserId: string;
+  appserviceCrypto?: AppserviceCryptoRuntime;
   /** Supplied by the shared room-principal provider in the runtime factory. */
   principalIdentityProvider?: RoomCalendarPrincipalIdentityProvider;
 }>;
@@ -62,6 +64,7 @@ export type MatrixReminderTransportBaseOptions =
       homeserverUrl: string;
       bearerToken: string;
       expectedUserId: string;
+      appserviceCrypto?: AppserviceCryptoRuntime;
       principalIdentityProvider: RoomCalendarPrincipalIdentityProvider;
     }>
   | Readonly<{
@@ -150,18 +153,30 @@ export class MatrixReminderTransportBase
     roomId: string,
     signal?: AbortSignal,
   ): Promise<boolean> {
-    if (
-      this.options.mode !== 'bot-account' ||
-      !this.options.matrixClient?.crypto
-    )
-      return false;
     try {
       const identity = await this.resolveTransportIdentity(signal);
-      const client = this.options.matrixClient;
+      let client: MatrixClient | undefined;
+      if (this.options.mode === 'bot-account') {
+        client = this.options.matrixClient;
+      } else {
+        if (
+          !this.options.appserviceCrypto ||
+          !this.options.appserviceCrypto.isIngressHealthy() ||
+          !this.options.appserviceCrypto.isDeliveryReleased()
+        )
+          return false;
+        const ready = await resolveWithAbort(
+          this.options.appserviceCrypto.start(),
+          signal,
+        );
+        if (!ready.transactions.hasReceivedTransaction()) return false;
+        client = ready.client;
+      }
       return (
+        !!client?.crypto &&
         (await resolveWithAbort(client.getUserId(), signal)) ===
           identity.userId &&
-        (await resolveWithAbort(client.crypto!.isRoomEncrypted(roomId), signal))
+        (await resolveWithAbort(client.crypto.isRoomEncrypted(roomId), signal))
       );
     } catch {
       return false;
@@ -359,75 +374,175 @@ export class MatrixReminderTransportBase
     if (encrypted !== authorization.encrypted) {
       throw new MatrixReminderTransportError('authorization-denied');
     }
-    let eventType: ReminderDeliveryEventType = 'm.room.message';
-    let content: unknown = outboundMessage.content;
-    if (encrypted) {
+    let guardedCrypto: AppserviceCryptoRuntime | undefined;
+    let cryptoSettled = true;
+    let encryptionSettled: Promise<void> | undefined;
+    let putStarted = false;
+    try {
+      let sendToken = this.options.bearerToken;
+      let sendAsDevice = false;
+      let eventType: ReminderDeliveryEventType = 'm.room.message';
+      let content: unknown = outboundMessage.content;
+      if (encrypted) {
+        if (!(await this.canSendEncryptedRoom(roomId, signal))) {
+          throw new MatrixReminderTransportError('authorization-denied');
+        }
+        try {
+          if (this.options.mode === 'appservice') {
+            const cryptoRuntime = this.options.appserviceCrypto;
+            if (!cryptoRuntime) throw new Error();
+            const { client, transactions } = await resolveWithAbort(
+              cryptoRuntime.start(),
+              signal,
+            );
+            const members = await this.getJoinedRoomMembers(roomId, signal);
+            await cryptoRuntime.beginSend();
+            guardedCrypto = cryptoRuntime;
+            cryptoSettled = false;
+            const encryption = transactions
+              .runExclusive(async () => {
+                if (
+                  !cryptoRuntime.isIngressHealthy() ||
+                  !cryptoRuntime.isDeliveryReleased()
+                )
+                  throw new Error();
+                await transactions.refreshDeviceLists([...members]);
+                const roomCrypto = await client.cryptoStore.getRoom(roomId);
+                if (
+                  !roomCrypto ||
+                  roomCrypto.algorithm !== 'm.megolm.v1.aes-sha2' ||
+                  [
+                    roomCrypto.rotation_period_ms,
+                    roomCrypto.rotation_period_msgs,
+                  ].some(
+                    (value) =>
+                      value !== undefined &&
+                      (!Number.isSafeInteger(value) || value <= 0),
+                  )
+                )
+                  throw new Error();
+                // One message per session prevents a departed device from using an earlier room key.
+                await client.cryptoStore.storeRoom(roomId, {
+                  ...roomCrypto,
+                  rotation_period_msgs: 1,
+                });
+                if (!client.crypto) throw new Error();
+                return client.crypto.encryptRoomEvent(
+                  roomId,
+                  eventType,
+                  content,
+                );
+              })
+              .finally(() => {
+                cryptoSettled = true;
+              });
+            encryptionSettled = encryption.then(
+              () => undefined,
+              () => undefined,
+            );
+            content = await resolveWithAbort(encryption, signal);
+            sendToken = client.accessToken;
+            sendAsDevice = true;
+          } else {
+            if (!this.options.matrixClient?.crypto) throw new Error();
+            content = await resolveWithAbort(
+              this.options.matrixClient.crypto.encryptRoomEvent(
+                roomId,
+                eventType,
+                content,
+              ),
+              signal,
+            );
+          }
+        } catch {
+          if (signal.aborted) throw abortError();
+          throw new MatrixReminderTransportError('request-failed');
+        }
+        eventType = 'm.room.encrypted';
+      }
+      throwIfAborted(signal);
       if (
-        !(await this.canSendEncryptedRoom(roomId, signal)) ||
-        this.options.mode !== 'bot-account' ||
-        !this.options.matrixClient?.crypto
+        sendAsDevice &&
+        this.options.mode === 'appservice' &&
+        (!this.options.appserviceCrypto?.isIngressHealthy() ||
+          !this.options.appserviceCrypto?.isDeliveryReleased())
       ) {
         throw new MatrixReminderTransportError('authorization-denied');
       }
+      if (!reserveEventType || !(await reserveEventType(eventType, signal))) {
+        throw new ReminderEventTypeReservationDenied();
+      }
+      throwIfAborted(signal);
+      const url = this.clientUrl(
+        `/rooms/${encodeURIComponent(roomId)}/send/${eventType}/${encodeURIComponent(transactionId)}`,
+      );
+      if (!sendAsDevice) this.addPrincipalQuery(url, identity);
+      if (
+        sendAsDevice &&
+        this.options.mode === 'appservice' &&
+        (!this.options.appserviceCrypto?.isIngressHealthy() ||
+          !this.options.appserviceCrypto?.isDeliveryReleased())
+      ) {
+        throw new MatrixReminderTransportError('authorization-denied');
+      }
+      const requestSignal = createRequestSignal(signal);
+      let response: Response;
       try {
-        content = await resolveWithAbort(
-          this.options.matrixClient.crypto.encryptRoomEvent(
-            roomId,
-            eventType,
-            content,
-          ),
-          signal,
-        );
+        putStarted = true;
+        response = await this.fetchImpl(url, {
+          method: 'PUT',
+          headers: this.headers(sendToken),
+          body: JSON.stringify(content),
+          redirect: 'manual',
+          signal: requestSignal,
+        });
       } catch {
-        if (signal.aborted) throw abortError();
+        throw requestError(signal, requestSignal);
+      }
+      if (isRedirect(response.status)) {
+        await cancelResponseBody(response);
         throw new MatrixReminderTransportError('request-failed');
       }
-      eventType = 'm.room.encrypted';
+      const result = await readResponseJson(
+        response,
+        MAX_MATRIX_SEND_RESPONSE_BYTES,
+        requestSignal,
+        signal,
+      );
+      if (response.status !== 200) {
+        throw new MatrixReminderTransportError('request-failed');
+      }
+      const eventId = asRecord(result)?.event_id;
+      if (
+        typeof eventId !== 'string' ||
+        eventId.length === 0 ||
+        eventId.length > 1024
+      ) {
+        throw new MatrixReminderTransportError('invalid-response');
+      }
+      if (guardedCrypto) {
+        await guardedCrypto.finishSend();
+        guardedCrypto = undefined;
+      }
+      return 'sent';
+    } finally {
+      if (guardedCrypto && !putStarted) {
+        const runtime = guardedCrypto;
+        if (cryptoSettled) {
+          try {
+            await runtime.finishSend();
+          } catch {
+            /* Retain the fence if ownership was lost. */
+          }
+        } else if (encryptionSettled) {
+          void encryptionSettled
+            .then(() => runtime.finishSend())
+            .catch(() => {
+              /* Retain the fence if ownership was lost. */
+            });
+        }
+      }
     }
-    throwIfAborted(signal);
-    if (!reserveEventType || !(await reserveEventType(eventType, signal))) {
-      throw new ReminderEventTypeReservationDenied();
-    }
-    throwIfAborted(signal);
-    const url = this.clientUrl(
-      `/rooms/${encodeURIComponent(roomId)}/send/${eventType}/${encodeURIComponent(transactionId)}`,
-    );
-    this.addPrincipalQuery(url, identity);
-    const requestSignal = createRequestSignal(signal);
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url, {
-        method: 'PUT',
-        headers: this.headers(),
-        body: JSON.stringify(content),
-        redirect: 'manual',
-        signal: requestSignal,
-      });
-    } catch {
-      throw requestError(signal, requestSignal);
-    }
-    if (isRedirect(response.status)) {
-      await cancelResponseBody(response);
-      throw new MatrixReminderTransportError('request-failed');
-    }
-    const result = await readResponseJson(
-      response,
-      MAX_MATRIX_SEND_RESPONSE_BYTES,
-      requestSignal,
-      signal,
-    );
-    if (response.status !== 200) {
-      throw new MatrixReminderTransportError('request-failed');
-    }
-    const eventId = asRecord(result)?.event_id;
-    if (
-      typeof eventId !== 'string' ||
-      eventId.length === 0 ||
-      eventId.length > 1024
-    ) {
-      throw new MatrixReminderTransportError('invalid-response');
-    }
-    return 'sent';
   }
 
   private async requestState(
@@ -495,9 +610,9 @@ export class MatrixReminderTransportBase
     return result;
   }
 
-  private headers(): Headers {
+  private headers(token = this.options.bearerToken): Headers {
     return new Headers({
-      Authorization: `Bearer ${this.options.bearerToken}`,
+      Authorization: `Bearer ${token}`,
       Accept: 'application/json',
     });
   }
@@ -559,6 +674,7 @@ export class MatrixAppServiceReminderTransport extends MatrixReminderTransportBa
         homeserverUrl: options.homeserverUrl,
         bearerToken: options.applicationServiceToken,
         expectedUserId: options.applicationServiceSenderUserId,
+        appserviceCrypto: options.appserviceCrypto,
         principalIdentityProvider:
           options.principalIdentityProvider ??
           createRuntimeBackedAppServiceIdentityProvider(

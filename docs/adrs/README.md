@@ -36,6 +36,7 @@ ADR001–ADR003 were inherited from NeoDateFix and describe its meeting product.
 | [ADR042](./adr042-calendar-only-legacy-meeting-apis-disabled.md)      | Disable legacy meeting APIs for the calendar pilot               |
 | [ADR043](./adr043-moderator-room-calendar-setup.md)                   | Set up a room calendar through a moderator command               |
 | [ADR047](./adr047-authoritative-reminder-recipient-roster.md)         | Read selected-reminder recipients from current Matrix membership |
+| [ADR048](./adr048-appservice-encrypted-reminders.md)                  | Encrypt appservice reminders with a persistent device            |
 
 ## Calendar semantics and preservation
 

@@ -55,6 +55,7 @@ import { initializeI18next } from './i18n';
 import { IAppConfiguration } from './IAppConfiguration';
 import { RoomMatrixEventsReader } from './io/RoomMatrixEventsReader';
 import { WidgetLayoutConfigReader } from './io/WidgetLayoutConfigReader';
+import { AppserviceCryptoRuntime } from './matrix/AppserviceCryptoRuntime';
 import { CryptoCompatibleMatrixClient } from './matrix/CryptoCompatibleMatrixClient';
 import { MatrixClientProxyHandler } from './matrix/MatrixClientProxyHandler';
 import {
@@ -326,6 +327,50 @@ const matrixClientFactoryHelper = {
   }),
 };
 
+const appserviceCryptoRuntimeFactory: FactoryProvider<
+  Promise<AppserviceCryptoRuntime | null>
+> = {
+  provide: ModuleProviderToken.APPSERVICE_CRYPTO_RUNTIME,
+  useFactory: async (config: IAppConfiguration, store: RoomReminderStore) => {
+    if (
+      !config.application_service_crypto_hs_token &&
+      !config.application_service_crypto_release_token
+    )
+      return null;
+    if (
+      !config.application_service_crypto_hs_token ||
+      !config.application_service_crypto_release_token ||
+      !config.enable_crypto ||
+      config.room_calendar_principal_mode !== 'appservice' ||
+      !config.application_service_token ||
+      !config.application_service_user_id ||
+      config.application_service_crypto_hs_token ===
+        config.application_service_token ||
+      config.application_service_crypto_release_token ===
+        config.application_service_token ||
+      config.application_service_crypto_release_token ===
+        config.application_service_crypto_hs_token ||
+      !(store instanceof PostgresRoomReminderStore)
+    ) {
+      throw new Error('Appservice crypto configuration is invalid');
+    }
+    const runtime = new AppserviceCryptoRuntime(
+      config.homeserver_url,
+      config.application_service_user_id,
+      config.application_service_token,
+      path.join(config.data_path, config.crypto_data_path),
+      store,
+    );
+    await runtime.initializeIngressFence();
+    store.registerBeforeClose(() => runtime.onApplicationShutdown());
+    return runtime;
+  },
+  inject: [
+    ModuleProviderToken.APP_CONFIGURATION,
+    ModuleProviderToken.ROOM_REMINDER_STORE,
+  ],
+};
+
 const matrixClientFactory: FactoryProvider<Promise<MatrixClient>> = {
   provide: MatrixClient,
   useFactory: async (appConfig: IAppConfiguration): Promise<MatrixClient> => {
@@ -431,6 +476,7 @@ const i18nFactory: FactoryProvider<void> = {
     roomCalendarBindingStoreFactory,
     privateCalendarClientStoreFactory,
     roomCalendarBindingRegistryFactory,
+    appserviceCryptoRuntimeFactory,
     ...createRoomReminderModuleProviders(),
     roomMatrixEventsFactory,
     widgetLayoutConfigFactory,
@@ -524,9 +570,7 @@ const i18nFactory: FactoryProvider<void> = {
         new MatrixRoomCalendarSetupService(
           {
             enabled: appConfig.room_calendar_setup_enabled,
-            encryptedRoomsEnabled:
-              appConfig.enable_crypto &&
-              appConfig.room_calendar_principal_mode === 'bot-account',
+            encryptedRoomsEnabled: appConfig.enable_crypto,
             staticBindings: appConfig.room_calendar_bindings,
             allowedActorServerNames:
               appConfig.room_calendar_setup_allowed_actor_server_names,

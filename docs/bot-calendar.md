@@ -27,7 +27,8 @@ list. This setup-only list does not change who can read or edit calendars.
 Invite the calendar bot before running setup. The bot must be able to send a
 room message and write the `im.vector.modular.widgets` state event. In an
 encrypted room, setup requires a crypto-enabled bot account, confirmed SDK
-encryption readiness, and permission to send encrypted events. Rooms whose
+encryption readiness, and permission to send encrypted events. This applies with
+either room-calendar principal mode; the command bot sends the setup reply. Rooms whose
 encryption state cannot be confirmed are unsupported.
 
 For a statically configured room, setup verifies that exact calendar
@@ -57,7 +58,7 @@ sender membership and power requirements.
 | Setup is disabled or unavailable       | Ask the server operator to check the setup gate, binding store, and widget URL.                         |
 | Not authorized                         | Confirm the sender is joined, has calendar-manage permission, and is from an allowed Matrix server.     |
 | Bot not ready or widget power required | Invite the bot and grant the room power needed to send messages and write widget state.                 |
-| Unsupported room                       | Setup supports only a room confirmed to be unencrypted.                                                 |
+| Unsupported room                       | Room encryption state is unknown, or encrypted sending is unavailable.                                  |
 | Pending                                | Retry `!calendar setup` later; a pending collection is not available to calendar consumers.             |
 | Widget pending                         | The verified calendar remains available under the ordinary access gates; retry setup to add the widget. |
 | Conflict or capacity reached           | Ask an administrator to inspect the existing room/widget state or configured binding limit.             |
@@ -138,8 +139,7 @@ remains the fallback. Calendar-data replies stay plain text, and no reply
 quotes the original command. An encrypted room is served only when encryption
 is configured and the SDK confirms encrypted sending. Unknown encryption state
 or unavailable encryption prevents command replies and calendar-data access.
-Scheduled Matrix reminders are a separate feature. Encrypted delivery requires
-the bot-account principal, enabled crypto, and confirmed SDK encryption readiness.
+Scheduled Matrix reminders are a separate feature. Encrypted delivery requires enabled crypto and confirmed SDK encryption readiness for the selected principal. In appservice mode it also requires the authenticated homeserver transaction ingress described in the deployment guide.
 Unknown encryption state or unavailable crypto prevents delivery. Pause reminder delivery
 while enabling room encryption: a state change after the last check can race a plaintext
 send. The event type is stored before each send so retries cannot switch Matrix
@@ -171,8 +171,8 @@ homeserver may still be processing one of its requests. Before the cutover:
    migration rejects the newer schema. Rollback requires a separately planned,
    consistent database restore; do not mix old and new schedulers or simply
    restart an old image against the migrated store.
-4. Enable room encryption while sends remain blocked. Configure the bot-account
-   principal, enable crypto, retain the bot's crypto store and device identity,
+4. Enable room encryption while sends remain blocked. Configure the selected
+   principal, enable crypto, retain its crypto store and device identity,
    and verify room membership, encrypted-event permissions and SDK readiness.
    Bring up only the upgraded instances, then restore their send path and enable
    reminder delivery. Coordinate any other room senders separately.

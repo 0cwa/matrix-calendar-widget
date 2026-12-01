@@ -218,8 +218,7 @@ export async function authorizeRoomMentionDeliveryWithEncryption(
     const encrypted = await getRoomEncryption(state, request.roomId, signal);
     if (
       encrypted &&
-      (identity.mode !== 'bot-account' ||
-        !(await state.canSendEncryptedRoom?.(request.roomId, signal)))
+      !(await state.canSendEncryptedRoom?.(request.roomId, signal))
     ) {
       return undefined;
     }

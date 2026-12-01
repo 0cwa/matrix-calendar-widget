@@ -6,6 +6,7 @@ on:
       - '.github/workflows/operator-postgres-contract.yml'
       - 'deploy/postgres/**'
       - 'dev/operator-postgres-contract.py'
+      - 'dev/test_operator_postgres_contract.py'
       - 'docs/deployment-docker.md'
       - 'docs/PLAN.md'
       - 'docs/STATUS.md'
@@ -21,6 +22,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+
+      - name: Verify pinned image identity checks
+        run: python3 -m unittest dev/test_operator_postgres_contract.py
 
       - name: Exercise the pinned PostgreSQL image and file secrets
         run: python3 dev/operator-postgres-contract.py
