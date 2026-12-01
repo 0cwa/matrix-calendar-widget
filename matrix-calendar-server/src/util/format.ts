@@ -89,5 +89,10 @@ export const formatRRuleText = (
     t('recurrenceEditor.ruleText.ordinal_ordinal_other', '{{count}}th', { ordinal: true })
   */
 
-  return calendarFormatRRuleText(rule, t, lng);
+  // The calendar package and server intentionally use different i18next majors.
+  return calendarFormatRRuleText(
+    rule,
+    t as unknown as Parameters<typeof calendarFormatRRuleText>[1],
+    lng,
+  );
 };
