@@ -372,7 +372,7 @@ function parseNativeTokenShare(
 ): RadicaleNativeTokenShare | undefined {
   if (!isRecord(value)) return undefined;
   const properties = value.Properties;
-  let parsedProperties: Readonly<Record<string, string>> | null = null;
+  let parsedProperties: Readonly<Record<string, string>> | null;
   if (properties === null || properties === undefined) {
     parsedProperties = null;
   } else if (isRecord(properties)) {

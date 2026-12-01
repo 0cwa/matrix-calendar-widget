@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import { fixupPluginRules } from '@eslint/compat';
 import js from '@eslint/js';
 import vitest from '@vitest/eslint-plugin';
 import notice from 'eslint-plugin-notice';
@@ -29,6 +30,7 @@ import { sharedBase } from '../dev/eslint.base.config.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const reactRecommended = react.configs.flat.recommended;
 
 export default ts.config(
   {
@@ -46,7 +48,7 @@ export default ts.config(
   pluginPromise.configs['flat/recommended'],
   {
     plugins: {
-      notice,
+      notice: fixupPluginRules(notice),
     },
     rules: {
       'notice/notice': [
@@ -79,14 +81,20 @@ export default ts.config(
     },
   },
   {
-    ...react.configs.flat.recommended,
+    ...reactRecommended,
     plugins: {
-      ...react.configs.flat.recommended.plugins,
+      ...reactRecommended.plugins,
+      // eslint-plugin-react has not released an ESLint 10 compatible peer range yet.
+      // Keep its recommended rules active while adapting removed rule APIs.
+      react: fixupPluginRules(react),
       'react-hooks': hooksPlugin,
     },
     rules: {
-      ...hooksPlugin.configs.recommended.rules,
-      ...react.configs.flat.recommended.rules,
+      // Keep the pre-7.x recommended coverage while the 7.x preset adds
+      // React Compiler checks that require a separate application refactor.
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+      ...reactRecommended.rules,
       'react/display-name': 'off',
       'react/react-in-jsx-scope': 'off',
     },

@@ -1399,7 +1399,7 @@ describeContract(
               : '';
             const username = encoded.split(':', 1)[0];
             const bodyText = await response.clone().text();
-            let bodyStatus = 'non-json';
+            let bodyStatus: string;
             try {
               const parsed = JSON.parse(bodyText) as Record<string, unknown>;
               bodyStatus =
@@ -1453,6 +1453,7 @@ describeContract(
         } catch (error) {
           throw new Error(
             `Private map create failed (${error instanceof Error ? `${error.name}: ${error.message}` : 'unknown'}): ${mapRequests.join(', ')}; rights=${mapRightsTrace.slice(-12).join(' | ')}`,
+            { cause: error },
           );
         }
         mapStage = 'accept';

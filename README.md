@@ -48,7 +48,7 @@ The pilot is live for one organization (Element Web/Desktop, one server replica,
 
 ## Run locally
 
-Use **Node.js 22.12 or newer** and the pinned **Yarn Classic 1.22.22**. CI uses Node 22.
+Use **Node.js 22.13 or newer** and the pinned **Yarn Classic 1.22.22**. CI uses Node 22.
 
 ```bash
 git clone https://github.com/0cwa/matrix-calendar-widget.git

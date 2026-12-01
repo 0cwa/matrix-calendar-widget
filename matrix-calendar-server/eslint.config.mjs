@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+import { fixupPluginRules } from '@eslint/compat';
 import js from '@eslint/js';
 import notice from 'eslint-plugin-notice';
 import pluginPromise from 'eslint-plugin-promise';
@@ -35,7 +36,7 @@ export default ts.config(
   pluginPromise.configs['flat/recommended'],
   {
     plugins: {
-      notice,
+      notice: fixupPluginRules(notice),
     },
     rules: {
       'notice/notice': [

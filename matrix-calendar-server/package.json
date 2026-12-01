@@ -36,7 +36,7 @@
     "generate-disclaimer": "cp ../LICENSE ./lib/LICENSE.txt && cp NOTICE ./lib/NOTICE.txt && yarn licenses generate-disclaimer --prod >> ./lib/NOTICE.txt && yarn licenses list --prod --json --no-progress > ./lib/licenses.json"
   },
   "engines": {
-    "node": ">=22.12.0",
+    "node": ">=22.13.0",
     "yarn": ">=1.22.1 <2.0.0"
   },
   "dependencies": {
@@ -76,7 +76,8 @@
     "uuid": "^11.0.0"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.4",
+    "@eslint/compat": "^2.1.1",
+    "@eslint/js": "^10.0.1",
     "@nestjs/cli": "10.4.9",
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
@@ -89,7 +90,7 @@
     "copyfiles": "^2.4.1",
     "depcheck": "^1.4.7",
     "dotenv-cli": "^7.4.2",
-    "eslint": "^9.39.4",
+    "eslint": "^10.16.0",
     "eslint-plugin-notice": "^1.0.0",
     "eslint-plugin-promise": "^7.2.1",
     "i18next-cli": "1.95.7",

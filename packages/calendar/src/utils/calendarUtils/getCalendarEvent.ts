@@ -68,7 +68,7 @@ export function getCalendarEvent(
 ): CalendarEvent | undefined {
   const relatedCalendar =
     uid === undefined ? calendar : calendar.filter((c) => c.uid === uid);
-  let entry: CalendarEvent | undefined = undefined;
+  let entry: CalendarEvent | undefined;
 
   if (recurrenceId) {
     const overrideEntry = calendar

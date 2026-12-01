@@ -1124,7 +1124,6 @@ test('Element Desktop room event journey', async ({ browser }) => {
         }
       }
       desktopGatewayReadObserver?.stop();
-      desktopGatewayReadObserver = undefined;
       let roomNavigationDiagnostic: DesktopRoomNavigationDiagnostic | undefined;
       if (
         currentPhase === 'desktop-room-widget-read' &&
@@ -1553,7 +1552,7 @@ async function openElementCalendarWidget(
         .getByRole('dialog')
         .getByRole('button', { name: 'Continue', exact: true })
         .first();
-      let identityContinueVisible: boolean | null = null;
+      let identityContinueVisible: boolean | null;
       try {
         await identityContinue.waitFor({ state: 'visible', timeout: 8_000 });
         identityContinueVisible = await identityContinue

@@ -225,16 +225,15 @@ export class PrivateCalendarClientPolicy {
       return { read: false, write: false };
     }
 
-    let canManage = false;
     try {
-      canManage = await this.authorizationFactory.canManageCalendars(
+      const canManage = await this.authorizationFactory.canManageCalendars(
         record.createdBy,
         record.target.roomId,
       );
+      return { read: true, write: canManage };
     } catch {
       return { read: false, write: false };
     }
-    return { read: true, write: canManage };
   }
 
   private async currentMembership(
