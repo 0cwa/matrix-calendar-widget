@@ -55,6 +55,7 @@ import { initializeI18next } from './i18n';
 import { IAppConfiguration } from './IAppConfiguration';
 import { RoomMatrixEventsReader } from './io/RoomMatrixEventsReader';
 import { WidgetLayoutConfigReader } from './io/WidgetLayoutConfigReader';
+import { CryptoCompatibleMatrixClient } from './matrix/CryptoCompatibleMatrixClient';
 import { MatrixClientProxyHandler } from './matrix/MatrixClientProxyHandler';
 import {
   AutojoinRoomsMixin,
@@ -341,7 +342,7 @@ const matrixClientFactory: FactoryProvider<Promise<MatrixClient>> = {
     // create server object
     const server = matrixClientFactoryHelper.getServer(appConfig);
     // create matrix client
-    const client = new MatrixClient(
+    const client = new CryptoCompatibleMatrixClient(
       server.url,
       server.accessToken,
       storage,
@@ -523,6 +524,9 @@ const i18nFactory: FactoryProvider<void> = {
         new MatrixRoomCalendarSetupService(
           {
             enabled: appConfig.room_calendar_setup_enabled,
+            encryptedRoomsEnabled:
+              appConfig.enable_crypto &&
+              appConfig.room_calendar_principal_mode === 'bot-account',
             staticBindings: appConfig.room_calendar_bindings,
             allowedActorServerNames:
               appConfig.room_calendar_setup_allowed_actor_server_names,

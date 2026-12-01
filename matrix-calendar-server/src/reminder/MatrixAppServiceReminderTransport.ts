@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { MatrixClient } from 'matrix-bot-sdk';
 import { isCanonicalMatrixRoomId } from '../service/RoomCalendarBindingResolver';
 import type {
   RoomCalendarPrincipalIdentity,
@@ -25,7 +26,7 @@ import {
   type RoomMentionMessage,
 } from './RoomMentionMessage';
 import {
-  authorizeRoomMentionDelivery,
+  authorizeRoomMentionDeliveryWithEncryption,
   normalizeRoomMentionDisplayName,
   RoomMentionMatrixState,
   RoomMentionPowerLevels,
@@ -35,7 +36,11 @@ import type {
   ReminderSchedulerRuntimeSource,
   RoomReminderSchedulerSender,
 } from './RoomReminderScheduler';
-import type { ReminderDeliverySendResult } from './RoomReminderStore';
+import type {
+  ReminderDeliveryEventType,
+  ReminderDeliverySendResult,
+} from './RoomReminderStore';
+import { ReminderEventTypeReservationDenied } from './RoomReminderStore';
 
 const MAX_MATRIX_STATE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_MATRIX_SEND_RESPONSE_BYTES = 16 * 1024;
@@ -64,6 +69,7 @@ export type MatrixReminderTransportBaseOptions =
       homeserverUrl: string;
       bearerToken: string;
       principalIdentityProvider: RoomCalendarPrincipalIdentityProvider;
+      matrixClient?: MatrixClient;
     }>;
 
 export type MatrixReminderTransportErrorCode =
@@ -138,6 +144,28 @@ export class MatrixReminderTransportBase
       throw new MatrixReminderTransportError('invalid-response');
     }
     return true;
+  }
+
+  async canSendEncryptedRoom(
+    roomId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (
+      this.options.mode !== 'bot-account' ||
+      !this.options.matrixClient?.crypto
+    )
+      return false;
+    try {
+      const identity = await this.resolveTransportIdentity(signal);
+      const client = this.options.matrixClient;
+      return (
+        (await resolveWithAbort(client.getUserId(), signal)) ===
+          identity.userId &&
+        (await resolveWithAbort(client.crypto!.isRoomEncrypted(roomId), signal))
+      );
+    } catch {
+      return false;
+    }
   }
 
   async getJoinedRoomMembers(
@@ -274,6 +302,10 @@ export class MatrixReminderTransportBase
     message: RoomMentionMessage,
     transactionId: string,
     signal: AbortSignal,
+    reserveEventType?: (
+      eventType: ReminderDeliveryEventType,
+      signal: AbortSignal,
+    ) => Promise<boolean>,
   ): Promise<ReminderDeliverySendResult> {
     throwIfAborted(signal);
     validateMessage(message);
@@ -293,7 +325,7 @@ export class MatrixReminderTransportBase
     }
     const mentionMetadata = message.content['m.mentions'];
     const mentionTarget = 'room' in mentionMetadata ? 'room' : 'users';
-    const binding = await authorizeRoomMentionDelivery(
+    const authorization = await authorizeRoomMentionDeliveryWithEncryption(
       {
         roomId,
         calendarId,
@@ -304,7 +336,7 @@ export class MatrixReminderTransportBase
       this,
       signal,
     );
-    if (!binding)
+    if (!authorization)
       throw new MatrixReminderTransportError('authorization-denied');
 
     let outboundMessage = message;
@@ -323,8 +355,42 @@ export class MatrixReminderTransportBase
     }
 
     throwIfAborted(signal);
+    const encrypted = await this.isRoomEncrypted(roomId, signal);
+    if (encrypted !== authorization.encrypted) {
+      throw new MatrixReminderTransportError('authorization-denied');
+    }
+    let eventType: ReminderDeliveryEventType = 'm.room.message';
+    let content: unknown = outboundMessage.content;
+    if (encrypted) {
+      if (
+        !(await this.canSendEncryptedRoom(roomId, signal)) ||
+        this.options.mode !== 'bot-account' ||
+        !this.options.matrixClient?.crypto
+      ) {
+        throw new MatrixReminderTransportError('authorization-denied');
+      }
+      try {
+        content = await resolveWithAbort(
+          this.options.matrixClient.crypto.encryptRoomEvent(
+            roomId,
+            eventType,
+            content,
+          ),
+          signal,
+        );
+      } catch {
+        if (signal.aborted) throw abortError();
+        throw new MatrixReminderTransportError('request-failed');
+      }
+      eventType = 'm.room.encrypted';
+    }
+    throwIfAborted(signal);
+    if (!reserveEventType || !(await reserveEventType(eventType, signal))) {
+      throw new ReminderEventTypeReservationDenied();
+    }
+    throwIfAborted(signal);
     const url = this.clientUrl(
-      `/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(transactionId)}`,
+      `/rooms/${encodeURIComponent(roomId)}/send/${eventType}/${encodeURIComponent(transactionId)}`,
     );
     this.addPrincipalQuery(url, identity);
     const requestSignal = createRequestSignal(signal);
@@ -333,7 +399,7 @@ export class MatrixReminderTransportBase
       response = await this.fetchImpl(url, {
         method: 'PUT',
         headers: this.headers(),
-        body: JSON.stringify(outboundMessage.content),
+        body: JSON.stringify(content),
         redirect: 'manual',
         signal: requestSignal,
       });

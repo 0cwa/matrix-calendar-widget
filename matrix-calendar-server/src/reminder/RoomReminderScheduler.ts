@@ -31,7 +31,9 @@ import {
   createReminderDeliveryKey,
   ReminderConfigurationCursor,
   ReminderDeliveryClaim,
+  ReminderDeliveryEventType,
   ReminderDeliverySendResult,
+  ReminderEventTypeReservationDenied,
   ReminderFiringIdentity,
   RoomReminderConfiguration,
   RoomReminderStore,
@@ -148,6 +150,10 @@ export interface RoomReminderSchedulerSender {
     message: RoomMentionMessage,
     transactionId: string,
     signal: AbortSignal,
+    reserveEventType: (
+      eventType: ReminderDeliveryEventType,
+      signal: AbortSignal,
+    ) => Promise<boolean>,
   ): Promise<ReminderDeliverySendResult | void>;
 }
 
@@ -190,6 +196,7 @@ export type RoomReminderSchedulerReport = {
   candidateSourceFailures: number;
   storeFailures: number;
   deliveryFailures: number;
+  eventTypeReservationDenied: number;
   releaseFailures: number;
   configurationPageOverflow: number;
   candidatePageOverflow: number;
@@ -721,8 +728,8 @@ export class RoomReminderScheduler {
       }
 
       // This second revision read is the last config linearization point. A
-      // later update can race the Matrix PUT, but reuses the same durable
-      // firing identity and therefore cannot create a second notification.
+      // later update can race the Matrix PUT. The persisted event type and
+      // stable transaction ID keep retries on the same Matrix endpoint.
       const finalConfiguration = await this.runPostClaimOperation(
         workDeadline,
         (signal) =>
@@ -754,6 +761,13 @@ export class RoomReminderScheduler {
             message,
             `mcal-reminder-${claim.deliveryKey}`,
             signal,
+            (eventType, reservationSignal) =>
+              this.dependencies.store.reserveDeliveryEventType(
+                claim.deliveryKey,
+                claim.claimToken,
+                eventType,
+                reservationSignal,
+              ),
           ),
         signal,
       );
@@ -797,8 +811,13 @@ export class RoomReminderScheduler {
         shouldRelease = false;
         report.deliveryFailures += 1;
       }
-    } catch {
-      if (!signal?.aborted) report.deliveryFailures += 1;
+    } catch (error) {
+      if (!signal?.aborted) {
+        report.deliveryFailures += 1;
+        if (error instanceof ReminderEventTypeReservationDenied) {
+          report.eventTypeReservationDenied += 1;
+        }
+      }
     } finally {
       if (shouldRelease) {
         try {
@@ -1000,6 +1019,7 @@ function createEmptyReport(): RoomReminderSchedulerReport {
     candidateSourceFailures: 0,
     storeFailures: 0,
     deliveryFailures: 0,
+    eventTypeReservationDenied: 0,
     releaseFailures: 0,
     configurationPageOverflow: 0,
     candidatePageOverflow: 0,

@@ -69,6 +69,7 @@ function isRoomMentionControlCodePoint(codePoint: number): boolean {
 export interface RoomMentionMatrixState {
   /** Return true for an m.room.encryption state event; absence means false. */
   isRoomEncrypted(roomId: string, signal?: AbortSignal): Promise<boolean>;
+  canSendEncryptedRoom?(roomId: string, signal?: AbortSignal): Promise<boolean>;
   getJoinedRoomMembers(
     roomId: string,
     signal?: AbortSignal,
@@ -118,7 +119,10 @@ export async function authorizeRoomMentionScheduling(
   }
 
   try {
-    if (await getRoomEncryption(state, request.roomId, signal)) {
+    if (
+      (await getRoomEncryption(state, request.roomId, signal)) &&
+      !(await state.canSendEncryptedRoom?.(request.roomId, signal))
+    ) {
       return undefined;
     }
     const members = await getJoinedRoomMembers(state, request.roomId, signal);
@@ -179,6 +183,16 @@ export async function authorizeRoomMentionDelivery(
   state: RoomMentionMatrixState,
   signal?: AbortSignal,
 ): Promise<RoomCalendarBinding | undefined> {
+  return (
+    await authorizeRoomMentionDeliveryWithEncryption(request, state, signal)
+  )?.binding;
+}
+
+export async function authorizeRoomMentionDeliveryWithEncryption(
+  request: RoomMentionDeliveryRequest,
+  state: RoomMentionMatrixState,
+  signal?: AbortSignal,
+): Promise<{ binding: RoomCalendarBinding; encrypted: boolean } | undefined> {
   const identity = request.roomCalendarPrincipalIdentity;
   if (
     signal?.aborted ||
@@ -201,7 +215,12 @@ export async function authorizeRoomMentionDelivery(
   }
 
   try {
-    if (await getRoomEncryption(state, request.roomId, signal)) {
+    const encrypted = await getRoomEncryption(state, request.roomId, signal);
+    if (
+      encrypted &&
+      (identity.mode !== 'bot-account' ||
+        !(await state.canSendEncryptedRoom?.(request.roomId, signal)))
+    ) {
       return undefined;
     }
     const [members, powerLevels, roomVersion] = await Promise.all([
@@ -220,7 +239,7 @@ export async function authorizeRoomMentionDelivery(
       roomVersion,
     );
     const messagePower = effectivePowerLevel(
-      powerLevels?.events?.['m.room.message'],
+      powerLevels?.events?.[encrypted ? 'm.room.encrypted' : 'm.room.message'],
       powerLevels?.events_default,
       0,
       roomVersion,
@@ -245,7 +264,7 @@ export async function authorizeRoomMentionDelivery(
       return undefined;
     }
 
-    return binding;
+    return { binding, encrypted };
   } catch {
     return undefined;
   }

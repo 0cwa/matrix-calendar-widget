@@ -17,7 +17,7 @@ The pilot is live for one team. This page is the scope and the per-deploy checkl
 ## Known limits
 
 - CalDAV is canonical. The widget may omit source events whose recurrence or timezone data the bounded projector cannot handle. Diagnosed forms show an affected-event warning, but not every unsupported form is diagnosed. The original resource stays in CalDAV, and a clean view is not proof that every resource is understood.
-- Scheduled reminders use whole-room `m.mentions.room` and work only in unencrypted rooms. Encrypted or unknown rooms are unsupported and fail closed. Delivery is not exactly once.
+- Scheduled reminders use `m.mentions` and support encrypted rooms when a bot-account principal has crypto enabled and the SDK confirms encryption. Unknown room state or unavailable crypto fails closed. Delivery is not exactly once.
 - Not supported: arbitrary RRULE editing, attendee or email authoring, individual reminder recipients, mobile or other Matrix clients.
 
 ## Release checklist (a human runs this per deploy)

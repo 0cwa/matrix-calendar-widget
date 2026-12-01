@@ -25,8 +25,9 @@ normal calendar bot account is allowed; the operator can set
 list. This setup-only list does not change who can read or edit calendars.
 
 Invite the calendar bot before running setup. The bot must be able to send a
-room message and write the `im.vector.modular.widgets` state event. Setup also
-requires the room to be confirmed unencrypted. Encrypted rooms and rooms whose
+room message and write the `im.vector.modular.widgets` state event. In an
+encrypted room, setup requires a crypto-enabled bot account, confirmed SDK
+encryption readiness, and permission to send encrypted events. Rooms whose
 encryption state cannot be confirmed are unsupported.
 
 For a statically configured room, setup verifies that exact calendar
@@ -137,9 +138,67 @@ remains the fallback. Calendar-data replies stay plain text, and no reply
 quotes the original command. An encrypted room is served only when encryption
 is configured and the SDK confirms encrypted sending. Unknown encryption state
 or unavailable encryption prevents command replies and calendar-data access.
-Scheduled Matrix reminders are a separate feature and currently support only
-unencrypted rooms. Errors use fixed localized messages rather than upstream
+Scheduled Matrix reminders are a separate feature. Encrypted delivery requires
+the bot-account principal, enabled crypto, and confirmed SDK encryption readiness.
+Unknown encryption state or unavailable crypto prevents delivery. Pause reminder delivery
+while enabling room encryption: a state change after the last check can race a plaintext
+send. The event type is stored before each send so retries cannot switch Matrix
+endpoints. After the store upgrade, pending deliveries from the previous version retain
+the plaintext event type used by that version. If the room becomes encrypted,
+those deliveries are held rather than retried through a different endpoint. Errors use fixed localized messages rather than upstream
 exception text.
+
+### Enabling room encryption and upgrading reminder delivery
+
+Matrix does not make a plaintext send atomic with enabling encryption. Do not
+change room encryption while any calendar sender can still send or while a
+homeserver may still be processing one of its requests. Before the cutover:
+
+1. Stop every calendar server instance and worker, including old and new
+   versions and any other service using the calendar bot to send room messages.
+   Disabling only the reminder gate does not stop command replies or action
+   notices. Prevent automatic restarts while the cutover is in progress.
+2. Drain the send path at the homeserver or its trusted proxy: prevent new
+   calendar-bot sends and confirm that requests already accepted for processing
+   have completed. Wait for the calendar processes to exit. A cancelled client
+   request, an expired database lease, or a fixed delay alone does not prove the
+   homeserver has finished processing a send. If that drain cannot be verified,
+   the cutover retains a risk of a late plaintext message.
+3. Back up the reminder database, then upgrade all calendar instances with
+   delivery disabled. Schema migration 5 requires the old instances to remain
+   stopped: an old scheduler already running against the upgraded database can
+   still send without recording its event type. An old server started after the
+   migration rejects the newer schema. Rollback requires a separately planned,
+   consistent database restore; do not mix old and new schedulers or simply
+   restart an old image against the migrated store.
+4. Enable room encryption while sends remain blocked. Configure the bot-account
+   principal, enable crypto, retain the bot's crypto store and device identity,
+   and verify room membership, encrypted-event permissions and SDK readiness.
+   Bring up only the upgraded instances, then restore their send path and enable
+   reminder delivery. Coordinate any other room senders separately.
+
+The scheduler logs a warning containing only a count when it cannot reserve the
+stored event type. A type mismatch is one possible cause; an expired or replaced
+lease can also cause the warning. Monitor this warning at `warn` log level. To
+inspect pending work without exposing event titles, an operator with read-only
+access to the reminder database can aggregate the stored state:
+
+```sql
+SELECT state, attempted_event_type, count(*)
+FROM matrix_calendar.reminder_deliveries
+WHERE state IN ('pending', 'claimed')
+GROUP BY state, attempted_event_type;
+```
+
+This count does not by itself identify which reminders have a type mismatch.
+Compare the stored type and current room encryption through authorized operational
+channels. A pending plaintext attempt cannot safely switch to an encrypted event:
+the earlier send may have succeeded despite a timeout, and Matrix deduplicates
+only within the same endpoint. Do not reset the stored type or replay the
+reminder until the original outcome has been investigated. Arrange any manual
+notification only after considering that it may duplicate an earlier send.
+The scheduler considers reminders at most 24 hours late, so investigate promptly;
+older firings are not automatically delivered after that window.
 
 The process-local command limiter can silently drop commands when its
 concurrency or rate limit is full. A missing reply alone does not identify the

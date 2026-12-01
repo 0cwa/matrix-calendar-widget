@@ -74,6 +74,16 @@ export type ReminderDeliveryClaim = {
   leaseExpiresAt: Date;
 };
 
+export type ReminderDeliveryEventType = 'm.room.message' | 'm.room.encrypted';
+
+/** The current lease could not reserve the Matrix send endpoint. */
+export class ReminderEventTypeReservationDenied extends Error {
+  constructor() {
+    super('Reminder event type reservation denied');
+    this.name = 'ReminderEventTypeReservationDenied';
+  }
+}
+
 export type ReminderDeliverySkipReason = 'no-current-recipients';
 export type ReminderDeliverySendResult = 'sent' | 'no-current-recipients';
 
@@ -129,6 +139,12 @@ export interface RoomReminderStore {
     leaseDurationMs: number,
     signal?: AbortSignal,
   ): Promise<ReminderDeliveryClaim | undefined>;
+  reserveDeliveryEventType(
+    deliveryKey: string,
+    claimToken: string,
+    eventType: ReminderDeliveryEventType,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
   markDeliverySent(
     deliveryKey: string,
     claimToken: string,
@@ -244,6 +260,15 @@ export class DisabledRoomReminderStore implements RoomReminderStore {
     _leaseDurationMs: number,
     _signal?: AbortSignal,
   ): Promise<ReminderDeliveryClaim | undefined> {
+    throw new ReminderStoreDisabledError();
+  }
+
+  async reserveDeliveryEventType(
+    _deliveryKey: string,
+    _claimToken: string,
+    _eventType: ReminderDeliveryEventType,
+    _signal?: AbortSignal,
+  ): Promise<boolean> {
     throw new ReminderStoreDisabledError();
   }
 

@@ -28,6 +28,7 @@ import {
 import {
   createReminderDeliveryKey,
   normalizeRoomReminderConfiguration,
+  ReminderEventTypeReservationDenied,
   RoomReminderConfiguration,
 } from './RoomReminderStore';
 
@@ -216,6 +217,38 @@ describe('RoomReminderScheduler', () => {
         'm.mentions': { room: true },
       },
     });
+  });
+
+  it('pins the event type across an ambiguous send and later retries', async () => {
+    const harness = createHarness();
+    const config = configuration('ambiguous-type');
+    const firing = candidate(config, '20261002T100000Z');
+    await harness.store.upsertConfiguration(config);
+    harness.candidates.set(config.eventUid, [firing]);
+    const send = jest.spyOn(harness.sender, 'sendRoomMention');
+    send.mockImplementationOnce(
+      async (_room, _calendar, _message, _txn, signal, reserve) => {
+        expect(await reserve('m.room.message', signal)).toBe(true);
+        throw new Error('ambiguous network failure');
+      },
+    );
+    send.mockImplementationOnce(
+      async (_room, _calendar, _message, _txn, signal, reserve) => {
+        expect(await reserve('m.room.encrypted', signal)).toBe(false);
+        throw new ReminderEventTypeReservationDenied();
+      },
+    );
+    send.mockImplementationOnce(
+      async (_room, _calendar, _message, _txn, signal, reserve) => {
+        expect(await reserve('m.room.message', signal)).toBe(true);
+        return 'sent';
+      },
+    );
+    expect((await harness.scheduler.runOnce()).deliveryFailures).toBe(1);
+    const withheld = await harness.scheduler.runOnce();
+    expect(withheld.deliveryFailures).toBe(1);
+    expect(withheld.eventTypeReservationDenied).toBe(1);
+    expect((await harness.scheduler.runOnce()).deliveriesSent).toBe(1);
   });
 
   it('uses selected-user mention metadata and keeps recipient edits on the same firing identity', async () => {

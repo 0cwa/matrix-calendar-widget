@@ -21,6 +21,7 @@ import {
   normalizeRoomReminderConfiguration,
   ReminderConfigurationCursor,
   ReminderDeliveryClaim,
+  ReminderDeliveryEventType,
   ReminderDeliveryIdentity,
   ReminderDeliverySkipReason,
   RoomReminderAllDaySchedule,
@@ -178,6 +179,17 @@ const reminderStoreMigrations = [
             OR
             (all_day_schedule_json IS NOT NULL AND schedule_effective_at IS NOT NULL)
           );
+    `,
+  },
+  {
+    version: 5,
+    sql: `
+      ALTER TABLE matrix_calendar.reminder_deliveries
+        ADD COLUMN attempted_event_type text
+        CHECK (attempted_event_type IN ('m.room.message', 'm.room.encrypted'));
+      UPDATE matrix_calendar.reminder_deliveries
+        SET attempted_event_type = 'm.room.message'
+        WHERE state IN ('pending', 'claimed');
     `,
   },
 ];
@@ -614,6 +626,29 @@ export class PostgresRoomReminderStore implements RoomReminderStore {
       attemptCount: row.attempt_count,
       leaseExpiresAt: row.lease_expires_at,
     };
+  }
+
+  async reserveDeliveryEventType(
+    deliveryKey: string,
+    claimToken: string,
+    eventType: ReminderDeliveryEventType,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (eventType !== 'm.room.message' && eventType !== 'm.room.encrypted') {
+      throw new Error('Invalid reminder delivery event type');
+    }
+    const query = this.sql<{ delivery_key: string }[]>`
+      UPDATE matrix_calendar.reminder_deliveries
+      SET attempted_event_type = ${eventType}, updated_at = clock_timestamp()
+      WHERE delivery_key = ${deliveryKey}
+        AND state = 'claimed'
+        AND claim_token = ${claimToken}
+        AND lease_expires_at > clock_timestamp()
+        AND (attempted_event_type IS NULL OR attempted_event_type = ${eventType})
+      RETURNING delivery_key
+    `;
+    const updated = await awaitCancellableQuery(query, signal);
+    return updated.length === 1;
   }
 
   async markDeliverySent(

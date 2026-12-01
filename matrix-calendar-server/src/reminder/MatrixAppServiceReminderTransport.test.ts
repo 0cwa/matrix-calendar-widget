@@ -274,6 +274,11 @@ describe('MatrixAppServiceReminderTransport', () => {
         }),
       )
       .mockResolvedValueOnce(
+        new Response(JSON.stringify({ errcode: 'M_NOT_FOUND' }), {
+          status: 404,
+        }),
+      )
+      .mockResolvedValueOnce(
         new Response(JSON.stringify({ event_id: '$sent:example.test' }), {
           status: 200,
         }),
@@ -295,10 +300,11 @@ describe('MatrixAppServiceReminderTransport', () => {
       },
       transactionId,
       controller.signal,
+      async () => true,
     );
 
-    expect(fetchMock).toHaveBeenCalledTimes(5);
-    const [url, init] = fetchMock.mock.calls[4];
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    const [url, init] = fetchMock.mock.calls[5];
     const parsedUrl = new URL(String(url));
     expect(parsedUrl.pathname).toBe(
       `/_matrix/client/v3/rooms/!team%3Aexample.test/send/m.room.message/${transactionId}`,
@@ -349,6 +355,11 @@ describe('MatrixAppServiceReminderTransport', () => {
         ),
       )
       .mockResolvedValueOnce(
+        new Response(JSON.stringify({ errcode: 'M_NOT_FOUND' }), {
+          status: 404,
+        }),
+      )
+      .mockResolvedValueOnce(
         new Response(JSON.stringify({ event_id: '$sent:example.test' }), {
           status: 200,
         }),
@@ -365,11 +376,12 @@ describe('MatrixAppServiceReminderTransport', () => {
         message,
         `mcal-reminder-${'d'.repeat(64)}`,
         new AbortController().signal,
+        async () => true,
       ),
     ).resolves.toBe('sent');
 
-    expect(fetchMock).toHaveBeenCalledTimes(6);
-    const [url, init] = fetchMock.mock.calls[5];
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+    const [url, init] = fetchMock.mock.calls[6];
     expect(new URL(String(url)).pathname).toContain('/send/m.room.message/');
     expect(JSON.parse(String(init?.body))).toEqual({
       msgtype: 'm.text',
@@ -413,6 +425,7 @@ describe('MatrixAppServiceReminderTransport', () => {
         buildUserMentionMessage('Reminder', ['@former:example.test']),
         `mcal-reminder-${'e'.repeat(64)}`,
         new AbortController().signal,
+        async () => true,
       ),
     ).resolves.toBe('no-current-recipients');
 
@@ -447,6 +460,11 @@ describe('MatrixAppServiceReminderTransport', () => {
         new Response(JSON.stringify({ room_version: '12' }), { status: 200 }),
       )
       .mockResolvedValueOnce(
+        new Response(JSON.stringify({ errcode: 'M_NOT_FOUND' }), {
+          status: 404,
+        }),
+      )
+      .mockResolvedValueOnce(
         new Response(JSON.stringify({ event_id: '$sent:example.test' }), {
           status: 200,
         }),
@@ -470,6 +488,7 @@ describe('MatrixAppServiceReminderTransport', () => {
       message,
       `mcal-reminder-${'c'.repeat(64)}`,
       new AbortController().signal,
+      async () => true,
     );
 
     const basePath = `/_matrix/client/v3/rooms/${encodeURIComponent(domainlessRoomId)}`;
@@ -480,6 +499,7 @@ describe('MatrixAppServiceReminderTransport', () => {
       `${basePath}/joined_members`,
       `${basePath}/state/m.room.power_levels/`,
       `${basePath}/state/m.room.create/`,
+      `${basePath}/state/m.room.encryption/`,
       `${basePath}/send/m.room.message/mcal-reminder-${'c'.repeat(64)}`,
     ]);
   });

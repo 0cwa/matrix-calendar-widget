@@ -20,6 +20,7 @@ import {
   normalizeRoomReminderConfiguration,
   ReminderConfigurationCursor,
   ReminderDeliveryClaim,
+  ReminderDeliveryEventType,
   ReminderDeliveryIdentity,
   ReminderDeliverySkipReason,
   RoomReminderConfiguration,
@@ -36,6 +37,7 @@ type MemoryDelivery = {
   leaseExpiresAt: Date;
   state: 'claimed' | 'pending' | 'sent' | 'skipped';
   skipReason?: ReminderDeliverySkipReason;
+  attemptedEventType?: ReminderDeliveryEventType;
 };
 
 /** Test-only store adapter; production always uses Postgres or the disabled store. */
@@ -216,8 +218,30 @@ export class InMemoryRoomReminderStore implements RoomReminderStore {
       attemptCount,
       leaseExpiresAt,
       state: 'claimed',
+      attemptedEventType: current?.attemptedEventType,
     });
     return { deliveryKey, claimToken, attemptCount, leaseExpiresAt };
+  }
+
+  async reserveDeliveryEventType(
+    deliveryKey: string,
+    claimToken: string,
+    eventType: ReminderDeliveryEventType,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    throwIfAborted(signal);
+    const current = this.deliveries.get(deliveryKey);
+    if (
+      !current ||
+      current.state !== 'claimed' ||
+      current.claimToken !== claimToken ||
+      current.leaseExpiresAt.getTime() <= Date.now() ||
+      (current.attemptedEventType !== undefined &&
+        current.attemptedEventType !== eventType)
+    )
+      return false;
+    current.attemptedEventType = eventType;
+    return true;
   }
 
   async markDeliverySent(

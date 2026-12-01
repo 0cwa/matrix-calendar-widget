@@ -15,6 +15,7 @@
  */
 
 import { FactoryProvider } from '@nestjs/common';
+import { MatrixClient } from 'matrix-bot-sdk';
 import { MatrixOpenIdCalDavCredentialProviderFactory } from '../caldav/MatrixOpenIdCalDavCredentialProviderFactory';
 import { IAppConfiguration } from '../IAppConfiguration';
 import { ModuleProviderToken } from '../ModuleProviderToken';
@@ -60,6 +61,7 @@ export type RoomReminderTransportFactoryOptions =
       mode: 'bot-account';
       homeserverUrl: string;
       accessToken: string;
+      matrixClient?: MatrixClient;
       principalIdentityProvider: RoomCalendarPrincipalIdentityProvider;
     }>;
 
@@ -82,6 +84,7 @@ export function createRoomReminderMatrixPorts(
     options.mode === 'appservice'
       ? new MatrixAppServiceReminderTransport(options, source)
       : new MatrixBotAccountReminderTransport(options, source),
+  matrixClient?: MatrixClient,
 ): RoomReminderMatrixPorts {
   if (
     appConfig.room_reminder_configuration_enabled !== true &&
@@ -137,6 +140,7 @@ export function createRoomReminderMatrixPorts(
           mode: 'bot-account',
           homeserverUrl: appConfig.homeserver_url,
           accessToken,
+          matrixClient: appConfig.enable_crypto ? matrixClient : undefined,
           principalIdentityProvider,
         },
         runtime,
@@ -222,18 +226,22 @@ export function createRoomReminderModuleProviders(): FactoryProvider[] {
         store: RoomReminderStore,
         runtime: ConfiguredReminderSchedulerRuntimeSource,
         principalIdentityProvider: RoomCalendarPrincipalIdentityProvider,
+        matrixClient: MatrixClient,
       ) =>
         createRoomReminderMatrixPorts(
           appConfig,
           store,
           runtime,
           principalIdentityProvider,
+          undefined,
+          matrixClient,
         ),
       inject: [
         ModuleProviderToken.APP_CONFIGURATION,
         ModuleProviderToken.ROOM_REMINDER_STORE,
         ConfiguredReminderSchedulerRuntimeSource,
         ModuleProviderToken.ROOM_CALENDAR_PRINCIPAL_IDENTITY,
+        MatrixClient,
       ],
     },
     {

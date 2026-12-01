@@ -30,7 +30,7 @@
     "requirements": [
       "Termine lesen: Der Server muss den Kalenderzugriff freigeben und einen Kalender mit diesem Raum verknüpfen. Du musst aktuell Raummitglied sein.",
       "Termine erstellen oder löschen: Zusätzlich müssen Schreibzugriffe freigegeben sein und du brauchst die aktuelle Schreibberechtigung im Raum.",
-      "Raumeinrichtung: Sie muss separat auf dem Server freigegeben sein. Du musst ein Raummitglied mit Kalenderverwaltungsrecht von einem erlaubten Matrix-Server sein. Lade zuerst den Bot ein; er muss Nachrichten senden und Widgets hinzufügen können. Der Raum muss nachweislich unverschlüsselt sein.",
+      "Raumeinrichtung: Sie muss separat auf dem Server freigegeben sein. Du musst ein Raummitglied mit Kalenderverwaltungsrecht von einem erlaubten Matrix-Server sein. Lade zuerst den Bot ein; er muss Nachrichten senden und Widgets hinzufügen können. Für verschlüsselte Räume ist ein Bot-Konto mit aktivierter Verschlüsselung erforderlich.",
       "Für weitere Kalenderverwaltung nutze das Matrix Calendar Widget, sofern dein Client Widgets unterstützt."
     ],
     "requirementsHeading": "Zugriff und Einrichtung",
@@ -111,7 +111,7 @@
     "not-authorized": "Nur ein Raummitglied eines erlaubten Matrix-Servers mit Kalenderverwaltungsrecht kann diesen Raum einrichten.",
     "pending": "Die Kalendersammlung ist reserviert, konnte aber noch nicht verifiziert werden. Führe später erneut !calendar setup aus.",
     "unavailable": "Die Einrichtung des Raumkalenders ist vorübergehend nicht verfügbar. Versuche es später erneut.",
-    "unsupported-room": "Die Raumeinrichtung ist nur möglich, wenn der Raum nachweislich unverschlüsselt ist.",
+    "unsupported-room": "Die Raumeinrichtung erfordert einen unterstützten Raum und bei verschlüsselten Räumen ein Bot-Konto mit aktivierter Verschlüsselung.",
     "widget-installed": "Der Raumkalender war bereits bereit; das Widget wurde jetzt hinzugefügt.",
     "widget-pending": "Der Kalender ist bereit, aber das Widget konnte nicht hinzugefügt werden. Führe später erneut !calendar setup aus.",
     "widget-power-required": "Der Kalender-Bot benötigt die Berechtigung, das Kalender-Widget in diesem Raum hinzuzufügen."
