@@ -285,6 +285,44 @@ describe('MatrixBotAccountReminderTransport', () => {
     ).toBe(true);
   });
 
+  it('denies plaintext after restart when the server reports encryption but SDK state is stale', async () => {
+    const fetchMock = createFetchMock().mockResolvedValueOnce(
+      json({ algorithm: 'm.megolm.v1.aes-sha2' }),
+    );
+    const matrixClient = {
+      getUserId: jest.fn().mockResolvedValue(botIdentity.userId),
+      crypto: {
+        isRoomEncrypted: jest.fn().mockResolvedValue(false),
+        encryptRoomEvent: jest.fn(),
+      },
+    } as unknown as MatrixClient;
+    const transport = new MatrixBotAccountReminderTransport(
+      {
+        homeserverUrl: 'https://matrix.example.test',
+        accessToken,
+        principalIdentityProvider: { resolve: async () => botIdentity },
+        matrixClient,
+      },
+      createRuntime(),
+      fetchMock,
+    );
+    await expect(
+      transport.sendRoomMention(
+        roomId,
+        calendarId,
+        message,
+        transactionId,
+        new AbortController().signal,
+        async () => true,
+      ),
+    ).rejects.toEqual(new MatrixReminderTransportError('authorization-denied'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(
+      fetchMock.mock.calls.every(([, request]) => request?.method !== 'PUT'),
+    ).toBe(true);
+    expect(matrixClient.crypto!.encryptRoomEvent).not.toHaveBeenCalled();
+  });
+
   it('denies a send when encryption changes after the power check', async () => {
     const fetchMock = createFetchMock()
       .mockResolvedValueOnce(json({ errcode: 'M_NOT_FOUND' }, 404))
