@@ -511,6 +511,14 @@ def verify_ambiguous_create_cleanup():
     require(("rm", container_id) not in calls and ("volume", "rm", volume_name) not in calls, "Cleanup removed a foreign resource.")
 
 
+def verify_pinned_postgres_image():
+    _, image = docker("image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", IMAGE)
+    image_id, separator, platform = image.partition(" ")
+    manifest_digest = IMAGE.rsplit("@", 1)[1]
+    require(separator and image_id in (IMAGE_ID, manifest_digest), "The pinned PostgreSQL image ID was unexpected.")
+    require(platform == PLATFORM, "The pinned PostgreSQL image platform was unexpected.")
+
+
 def main():
     verify_local_masking()
     verify_ambiguous_create_cleanup()
@@ -530,7 +538,7 @@ def main():
         require(docker("volume", "inspect", name, check=False)[0] != 0, "An exact contract volume already exists.")
 
     docker("pull", "--platform", PLATFORM, IMAGE, timeout=180)
-    require(docker("image", "inspect", "--format", "{{.Id}}", IMAGE)[1] == IMAGE_ID, "The pinned PostgreSQL image ID was unexpected.")
+    verify_pinned_postgres_image()
 
     temp_root = os.environ.get("RUNNER_TEMP", tempfile.gettempdir())
     secret_dir, bootstrap_password, app_password = create_secrets(temp_root)
