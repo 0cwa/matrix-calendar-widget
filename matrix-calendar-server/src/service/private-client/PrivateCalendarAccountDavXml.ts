@@ -16,17 +16,39 @@
 
 import { XMLValidator } from 'fast-xml-parser';
 
-const RESPONSE_PATTERN =
-  /<(?:([A-Za-z_][\w.-]*):)?response(?:\s[^>]*)?>[\s\S]*?<\/(?:([A-Za-z_][\w.-]*):)?response\s*>/gu;
 const HREF_PATTERN =
   /<(?:[A-Za-z_][\w.-]*:)?href(?:\s[^>]*)?>([^<]*)<\/(?:[A-Za-z_][\w.-]*:)?href\s*>/gu;
+// One start, end, or empty-element tag with optional quoted attributes.
+const TAG_PATTERN =
+  /<(\/)?(?:([A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)((?:\s+[^\s=<>/"']+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/)?>/gu;
+const XML_DECLARATION_PATTERN = /^\s*<\?xml\s[^?<>]*\?>/u;
 const MAX_XML_BYTES = 16 * 1024 * 1024;
 
+type OpenElement = Readonly<{
+  qualifiedName: string;
+  localName: string;
+  start: number;
+  contentStart: number;
+}>;
+
+type ResponseScan = {
+  start: number;
+  directHrefs: string[];
+  nestedHrefs: { start: number; end: number; text: string }[];
+};
+
 /**
- * Remove every multistatus response whose href is not the account principal
- * or one currently discoverable alias. Radicale lists every accepted map of
- * the app user without consulting the app user's rights, so the gateway owns
- * this filter. Returns undefined when the document cannot be handled safely.
+ * Remove every multistatus response whose own href is not the account
+ * principal or one currently discoverable alias. Radicale lists every
+ * accepted map of the app user without consulting the app user's rights, so
+ * the gateway owns this filter.
+ *
+ * A kept response may carry property hrefs (current-user-principal,
+ * calendar-home-set, principal-URL, principal-collection-set, owner, and
+ * CS:source). Those stay only when they name the server root, the principal,
+ * or a discoverable alias; any other property href element is removed so no
+ * other path or external URL leaves the gateway. Returns undefined when the
+ * document cannot be handled safely.
  */
 export function filterAccountDiscoveryMultistatus(
   bytes: Buffer,
@@ -41,33 +63,123 @@ export function filterAccountDiscoveryMultistatus(
     return undefined;
   }
   if (XMLValidator.validate(text) !== true) return undefined;
-  if (/<!\[CDATA\[|<!DOCTYPE|<!ENTITY/iu.test(text)) return undefined;
+  // Comments, CDATA, DTDs, and processing instructions could hide markup
+  // from the tag scan below; Radicale emits none of them.
+  const body = text.replace(XML_DECLARATION_PATTERN, (declaration) =>
+    ' '.repeat(declaration.length),
+  );
+  if (/<[!?]/u.test(body)) return undefined;
 
-  let invalid = false;
-  const filtered = text.replace(RESPONSE_PATTERN, (span, open, close) => {
-    if ((open ?? '') !== (close ?? '')) {
-      invalid = true;
-      return span;
-    }
-    const hrefs = [...span.matchAll(HREF_PATTERN)];
-    if (hrefs.length !== 1) {
-      invalid = true;
-      return span;
-    }
-    const path = hrefPath(hrefs[0][1]);
-    if (path === undefined) return '';
-    if (path === `/${appId}/`) return span;
+  const removals = scanDiscoveryMultistatus(body, appId, allowedAliases);
+  if (!removals) return undefined;
+  let filtered = '';
+  let cursor = 0;
+  for (const [start, end] of removals) {
+    filtered += text.slice(cursor, start);
+    cursor = end;
+  }
+  filtered += text.slice(cursor);
+  if (XMLValidator.validate(filtered) !== true) return undefined;
+  return Buffer.from(filtered, 'utf8');
+}
+
+/**
+ * Return the ordered, non-overlapping [start, end) spans to delete: whole
+ * unauthorized responses and unauthorized property href elements inside kept
+ * responses. Undefined means the structure is not a plain DAV multistatus.
+ */
+function scanDiscoveryMultistatus(
+  body: string,
+  appId: string,
+  allowedAliases: ReadonlySet<string>,
+): [number, number][] | undefined {
+  const principal = `/${appId}/`;
+  const isAccountPath = (path: string | undefined): boolean => {
+    if (path === undefined) return false;
+    if (path === principal) return true;
     const segments = path.split('/');
-    return segments.length === 4 &&
+    return (
+      segments.length === 4 &&
       segments[0] === '' &&
       segments[1] === appId &&
       segments[3] === '' &&
       allowedAliases.has(segments[2])
-      ? span
-      : '';
-  });
-  if (invalid || XMLValidator.validate(filtered) !== true) return undefined;
-  return Buffer.from(filtered, 'utf8');
+    );
+  };
+
+  const removals: [number, number][] = [];
+  const stack: OpenElement[] = [];
+  let response: ResponseScan | undefined;
+  let tags = 0;
+  let sawRoot = false;
+
+  for (const match of body.matchAll(TAG_PATTERN)) {
+    tags += 1;
+    const [tag, closing, prefix, localName, , empty] = match;
+    const start = match.index;
+    const end = start + tag.length;
+    const qualifiedName = prefix ? `${prefix}:${localName}` : localName;
+    const parent = stack.at(-1);
+
+    if (closing) {
+      if (empty || parent?.qualifiedName !== qualifiedName) return undefined;
+      stack.pop();
+      if (localName === 'href') {
+        const value = body.slice(parent.contentStart, start);
+        if (!response) return undefined;
+        if (stack.length === 2) {
+          response.directHrefs.push(value);
+        } else {
+          response.nestedHrefs.push({ start: parent.start, end, text: value });
+        }
+      } else if (localName === 'response' && stack.length === 1) {
+        if (!response || response.directHrefs.length === 0) return undefined;
+        if (
+          !response.directHrefs.every((href) => isAccountPath(hrefPath(href)))
+        ) {
+          removals.push([response.start, end]);
+        } else {
+          for (const nested of response.nestedHrefs) {
+            // Radicale emits <href /> for an unset CS:source; it names nothing.
+            if (nested.text.trim() === '') continue;
+            const path = hrefPath(nested.text);
+            if (path !== '/' && !isAccountPath(path)) {
+              removals.push([nested.start, nested.end]);
+            }
+          }
+        }
+        response = undefined;
+      }
+      continue;
+    }
+
+    if (parent?.localName === 'href') return undefined;
+    if (!parent) {
+      if (sawRoot || localName !== 'multistatus') return undefined;
+      sawRoot = true;
+    }
+    if (localName === 'response') {
+      if (stack.length !== 1 || empty) return undefined;
+      response = { start, directHrefs: [], nestedHrefs: [] };
+    } else if (localName === 'href' && !response) {
+      return undefined;
+    }
+    if (empty) {
+      if (localName === 'href' && response) {
+        if (stack.length === 2) response.directHrefs.push('');
+        else response.nestedHrefs.push({ start, end, text: '' });
+      }
+      continue;
+    }
+    stack.push({ qualifiedName, localName, start, contentStart: end });
+  }
+
+  // Every markup start must have been one recognised tag.
+  const markup = body.split('<').length - 1;
+  if (!sawRoot || stack.length !== 0 || response || markup !== tags) {
+    return undefined;
+  }
+  return removals;
 }
 
 /**

@@ -117,6 +117,23 @@ describe('private CalDAV gateway for read-only accounts', () => {
     expect(policy.discoverableAccountAliases).toHaveBeenCalledWith(APP_ID);
   });
 
+  it('answers a client principal lookup whose properties carry hrefs', async () => {
+    // DAVx5 and Thunderbird ask the principal for current-user-principal and
+    // calendar-home-set; Radicale answers with nested DAV:href elements.
+    const body = `<?xml version='1.0' encoding='utf-8'?>\n<multistatus xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><response><href>/${APP_ID}/</href><propstat><prop><current-user-principal><href>/${APP_ID}/</href></current-user-principal><C:calendar-home-set><href>/${APP_ID}/</href></C:calendar-home-set><owner><href>/${APP_ID}/</href></owner></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`;
+    fetchImpl.mockResolvedValueOnce(upstream(207, body));
+    const response = await send(
+      'PROPFIND',
+      `/${APP_ID}/`,
+      Buffer.from(
+        '<?xml version="1.0"?><D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:current-user-principal/><C:calendar-home-set/><D:owner/></D:prop></D:propfind>',
+      ),
+      { Depth: '0' },
+    );
+    expect(response.status).toBe(207);
+    expect(response.body).toBe(body);
+  });
+
   it('fails closed when the discovery response cannot be filtered', async () => {
     fetchImpl.mockResolvedValueOnce(
       upstream(207, '<D:multistatus><D:response>'),
