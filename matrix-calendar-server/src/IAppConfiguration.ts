@@ -56,6 +56,8 @@ export interface IAppConfiguration {
   reminder_database_tls_mode?: 'verify-full' | 'trusted-private-network';
   room_reminder_configuration_enabled: boolean;
   room_calendar_action_messages_enabled: boolean;
+  sable_calendar_mirror_pairs?: readonly import('./service/SableCalendarMirror').SableCalendarMirrorPair[];
+  sable_calendar_mirror_poll_interval_ms?: number;
 
   meetingwidget_url: string;
   meetingwidget_name: string;

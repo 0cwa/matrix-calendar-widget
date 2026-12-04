@@ -90,12 +90,14 @@ import { GatewayEventService } from './service/GatewayEventService';
 import { GuestMemberService } from './service/GuestMemberService';
 import type { RoomCalendarBindingRegistry } from './service/IRoomCalendarBindingRegistry';
 import { MatrixCalendarAuthorizationFactory } from './service/MatrixCalendarAuthorization';
+import { MatrixSableCalendarMirrorPort } from './service/MatrixSableCalendarMirrorPort';
 import { MeetingService } from './service/MeetingService';
 import {
   DisabledPrivateCalendarClientStore,
   PostgresPrivateCalendarClientStore,
 } from './service/PostgresPrivateCalendarClientStore';
 import { PostgresRoomCalendarBindingStore } from './service/PostgresRoomCalendarBindingStore';
+import { PostgresSableCalendarMirrorStore } from './service/PostgresSableCalendarMirrorStore';
 import { PrivateCalendarClientCallbackGateway } from './service/private-client/PrivateCalendarClientCallbackGateway';
 import { PrivateCalendarClientDavGateway } from './service/private-client/PrivateCalendarClientDavGateway';
 import { isPrivateCalendarClientDavPath } from './service/private-client/PrivateCalendarClientPath';
@@ -113,6 +115,7 @@ import { RoomCalendarSetupCalDavProvisioner } from './service/RoomCalendarSetupC
 import { MatrixRoomCalendarSetupService } from './service/RoomCalendarSetupService';
 import { RoomCalendarSetupWidgetInstaller } from './service/RoomCalendarSetupWidgetInstaller';
 import { RoomMessageService } from './service/RoomMessageService';
+import { SableCalendarMirrorPoller } from './service/SableCalendarMirrorPoller';
 import { WelcomeWorkflowService } from './service/WelcomeWorkflowService';
 import { WidgetLayoutService } from './service/WidgetLayoutService';
 import { DoesWidgetWithIdExistConstraint } from './validator/DoesWidgetWithIdExist';
@@ -274,6 +277,94 @@ const privateCalendarClientStoreFactory: FactoryProvider<
   },
   inject: [ModuleProviderToken.APP_CONFIGURATION],
 };
+
+const sableCalendarMirrorStoreFactory: FactoryProvider<
+  Promise<PostgresSableCalendarMirrorStore | undefined>
+> = {
+  provide: ModuleProviderToken.SABLE_CALENDAR_MIRROR_STORE,
+  useFactory: async (appConfig: IAppConfiguration) => {
+    if (!appConfig.sable_calendar_mirror_pairs?.length) return undefined;
+    if (
+      !appConfig.reminder_database_url ||
+      !appConfig.room_calendar_access_enabled
+    ) {
+      throw new Error(
+        'Sable calendar mirrors require room calendar access and MATRIX_CALENDAR_REMINDER_DATABASE_URL',
+      );
+    }
+    const url = appConfig.reminder_database_url;
+    const options = {
+      ...getReminderDatabaseTlsOptions(
+        appConfig.reminder_database_tls_mode ?? 'verify-full',
+        url,
+      ),
+      max: 2,
+      connect_timeout: 5,
+      idle_timeout: 20,
+      connection: {
+        application_name: 'matrix-calendar-sable-mirror',
+        statement_timeout: 5_000,
+      },
+    } as unknown as Parameters<typeof postgres>[1];
+    const store = new PostgresSableCalendarMirrorStore(postgres(url, options));
+    try {
+      await store.migrate();
+      return store;
+    } catch (error) {
+      await store.onApplicationShutdown();
+      throw error;
+    }
+  },
+  inject: [ModuleProviderToken.APP_CONFIGURATION],
+};
+
+const sableCalendarMirrorPortFactory: FactoryProvider<
+  MatrixSableCalendarMirrorPort | undefined
+> = {
+  provide: ModuleProviderToken.SABLE_CALENDAR_MIRROR_PORT,
+  useFactory: (
+    appConfig: IAppConfiguration,
+    matrixClient: MatrixClient,
+    access: RoomCalendarCalDavAccess,
+    bindings: RoomCalendarBindingRegistry,
+    store: PostgresSableCalendarMirrorStore | undefined,
+  ) =>
+    appConfig.sable_calendar_mirror_pairs?.length && store
+      ? new MatrixSableCalendarMirrorPort(
+          matrixClient,
+          access,
+          bindings,
+          store,
+          fetch,
+          appConfig.caldav_max_event_response_bytes,
+        )
+      : undefined,
+  inject: [
+    ModuleProviderToken.APP_CONFIGURATION,
+    MatrixClient,
+    ModuleProviderToken.ROOM_CALENDAR_CALDAV_ACCESS,
+    ModuleProviderToken.ROOM_CALENDAR_BINDING_REGISTRY,
+    ModuleProviderToken.SABLE_CALENDAR_MIRROR_STORE,
+  ],
+};
+
+const sableCalendarMirrorPollerFactory: FactoryProvider<SableCalendarMirrorPoller> =
+  {
+    provide: SableCalendarMirrorPoller,
+    useFactory: (
+      appConfig: IAppConfiguration,
+      port: MatrixSableCalendarMirrorPort | undefined,
+    ) =>
+      new SableCalendarMirrorPoller(
+        appConfig.sable_calendar_mirror_pairs ?? [],
+        port ?? ({} as MatrixSableCalendarMirrorPort),
+        appConfig.sable_calendar_mirror_poll_interval_ms ?? 60_000,
+      ),
+    inject: [
+      ModuleProviderToken.APP_CONFIGURATION,
+      ModuleProviderToken.SABLE_CALENDAR_MIRROR_PORT,
+    ],
+  };
 
 const roomCalendarBindingRegistryFactory: FactoryProvider<RoomCalendarBindingRegistry> =
   {
@@ -475,6 +566,9 @@ const i18nFactory: FactoryProvider<void> = {
     roomReminderStoreFactory,
     roomCalendarBindingStoreFactory,
     privateCalendarClientStoreFactory,
+    sableCalendarMirrorStoreFactory,
+    sableCalendarMirrorPortFactory,
+    sableCalendarMirrorPollerFactory,
     roomCalendarBindingRegistryFactory,
     appserviceCryptoRuntimeFactory,
     ...createRoomReminderModuleProviders(),

@@ -1,0 +1,92 @@
+/*
+ * Copyright 2026 Matrix Calendar Widget contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { SableCalendarMirrorPoller } from './SableCalendarMirrorPoller';
+
+describe('SableCalendarMirrorPoller', () => {
+  it('does not schedule or inspect Matrix/CalDAV when no explicit pairs are configured', async () => {
+    const port = {
+      inspectRooms: jest.fn(),
+      readCanonicalSource: jest.fn(),
+    };
+    const poller = new SableCalendarMirrorPoller([], port as never, 60_000);
+    poller.onModuleInit();
+    await poller.onModuleDestroy();
+    expect(port.inspectRooms).not.toHaveBeenCalled();
+    expect(port.readCanonicalSource).not.toHaveBeenCalled();
+  });
+
+  it('bounds pair count and the enabled poll interval', () => {
+    const port = {} as never;
+    expect(
+      () =>
+        new SableCalendarMirrorPoller(
+          Array.from({ length: 33 }, (_, index) => ({
+            sourceRoomId: `!source${index}:example.org`,
+            destinationRoomId: `!dest${index}:example.org`,
+          })),
+          port,
+          60_000,
+        ),
+    ).toThrow('pair limit');
+    expect(
+      () =>
+        new SableCalendarMirrorPoller(
+          [
+            {
+              sourceRoomId: '!source:example.org',
+              destinationRoomId: '!dest:example.org',
+            },
+          ],
+          port,
+          1,
+        ),
+    ).toThrow('out of bounds');
+  });
+
+  it('runs configured pairs sequentially on its bounded interval', async () => {
+    jest.useFakeTimers();
+    const pair = {
+      sourceRoomId: '!source:example.org',
+      destinationRoomId: '!dest:example.org',
+    };
+    const port = {
+      inspectRooms: jest.fn(async () => ({
+        destinationRoomType: 'chat.commet.calendar',
+        destinationJoinRule: 'invite',
+        destinationVisibility: 'private',
+        destinationCanSendCalendarEvents: true,
+        destinationCanRedactOwnEvents: true,
+        sourceAudience: ['@bot:example.org'],
+        destinationAudience: ['@bot:example.org'],
+        sourceCalendarBindingExists: true,
+      })),
+      readCanonicalSource: jest.fn(async () => ({
+        authoritative: true,
+        events: [],
+      })),
+      listOwnedProjections: jest.fn(async () => []),
+    };
+    const poller = new SableCalendarMirrorPoller([pair], port as never, 30_000);
+    poller.onModuleInit();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(port.inspectRooms).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(port.inspectRooms).toHaveBeenCalledTimes(2);
+    await poller.onModuleDestroy();
+    jest.useRealTimers();
+  });
+});

@@ -37,6 +37,7 @@ ADR001–ADR003 were inherited from NeoDateFix and describe its meeting product.
 | [ADR043](./adr043-moderator-room-calendar-setup.md)                   | Set up a room calendar through a moderator command               |
 | [ADR047](./adr047-authoritative-reminder-recipient-roster.md)         | Read selected-reminder recipients from current Matrix membership |
 | [ADR048](./adr048-appservice-encrypted-reminders.md)                  | Encrypt appservice reminders with a persistent device            |
+| [ADR049](./adr049-one-way-caldav-sable-mirror.md)                     | Mirror room calendars to Sable calendar rooms in one direction   |
 
 ## Calendar semantics and preservation
 

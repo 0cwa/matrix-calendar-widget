@@ -115,6 +115,46 @@ END:VCALENDAR</c:calendar-data>
     expect(callerRange).toEqual(originalCallerRange);
   });
 
+  it('scans the full collection without a time-range and rejects partial resources', async () => {
+    const fetchMock = jest
+      .fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValue(
+        new Response(
+          multistatus(
+            `
+        <x:response><x:href>/alice/events/old.ics</x:href><x:propstat>
+          <x:prop><x:getetag>"old"</x:getetag><c:calendar-data>BEGIN:VCALENDAR&#10;BEGIN:VEVENT&#10;UID:old&#10;END:VEVENT&#10;END:VCALENDAR</c:calendar-data></x:prop>
+          <x:status>HTTP/1.1 200 OK</x:status>
+        </x:propstat></x:response>`,
+            'x',
+          ),
+          { status: 207 },
+        ),
+      );
+    const client = new CalDavEventClient(credentialProvider, fetchMock);
+    const resources = await client.listAllEvents(
+      'https://radicale.example.test/alice/events/',
+    );
+    expect(resources).toHaveLength(1);
+    expect(fetchMock.mock.calls[0][1]?.body).not.toContain('time-range');
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        multistatus(
+          `
+      <x:response><x:href>/alice/events/partial.ics</x:href><x:propstat>
+        <x:prop><x:getetag/></x:prop><x:status>HTTP/1.1 404 Not Found</x:status>
+      </x:propstat></x:response>`,
+          'x',
+        ),
+        { status: 207 },
+      ),
+    );
+    await expect(
+      client.listAllEvents('https://radicale.example.test/alice/events/'),
+    ).rejects.toMatchObject({ code: 'invalid-response' });
+  });
+
   it('uses a collection-scoped exact UID query and bounds ambiguity results', async () => {
     const fetchMock = jest
       .fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()

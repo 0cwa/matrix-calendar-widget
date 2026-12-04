@@ -167,6 +167,79 @@ export class CalDavEventClient {
   }
 
   /**
+   * Read every VEVENT resource in this exact calendar collection. Unlike
+   * listEvents, this query deliberately has no time-range: callers may use
+   * absence to infer deletion only after this complete response is parsed.
+   */
+  async listAllEvents(
+    calendarUrl: string,
+    signal?: AbortSignal,
+  ): Promise<CalDavEventResource[]> {
+    const collection = normalizeCollectionUrl(calendarUrl);
+    const headers = await this.requestHeaders(signal);
+    headers.set('Content-Type', 'application/xml; charset=utf-8');
+    headers.set('Depth', '1');
+    const response = await this.sendRequest(collection.toString(), 'REPORT', {
+      headers,
+      body: completeCalendarQueryBody(),
+      signal,
+    });
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      throw requestFailure('REPORT', collection.toString(), response.status);
+    }
+    const responseText = await readResponseText(
+      response,
+      this.maxResponseBytes,
+      'REPORT',
+      signal,
+    );
+    assertSafeXmlDocument(responseText, 'REPORT', response.status);
+    const document = asNode(parser.parse(responseText));
+    const multistatus = asNode(document?.multistatus);
+    if (!multistatus) {
+      throw new CalDavEventTransportError(
+        'invalid-response',
+        'CalDAV complete calendar-query response is malformed',
+        'REPORT',
+        response.status,
+        collection.toString(),
+      );
+    }
+    const resources: CalDavEventResource[] = [];
+    for (const responseValue of asArray(multistatus.response)) {
+      const responseNode = asNode(responseValue);
+      if (!responseNode)
+        throw new CalDavEventTransportError(
+          'invalid-response',
+          'CalDAV complete calendar-query contains a malformed resource',
+          'REPORT',
+          response.status,
+          collection.toString(),
+        );
+      const hrefValue = textValue(responseNode.href);
+      const properties = successfulProperties(responseNode);
+      const etag = textValue(properties.getetag);
+      const icalendar = textValue(properties['calendar-data']);
+      if (!hrefValue || !etag || !icalendar) {
+        throw new CalDavEventTransportError(
+          'invalid-response',
+          'CalDAV complete calendar-query returned an incomplete resource',
+          'REPORT',
+          response.status,
+          collection.toString(),
+        );
+      }
+      resources.push({
+        href: resolveDirectCollectionResource(collection, hrefValue),
+        etag,
+        icalendar,
+      });
+    }
+    return resources;
+  }
+
+  /**
    * Find at most two resources in this exact collection whose VEVENT UID is
    * equal to the configured UID. Two results are enough to reject ambiguity;
    * the response byte cap bounds malformed or non-conforming servers too.
@@ -596,6 +669,14 @@ function calendarUidQueryBody(eventUid: string): string {
       </C:comp-filter>
     </C:comp-filter>
   </C:filter>
+</C:calendar-query>`;
+}
+
+function completeCalendarQueryBody(): string {
+  return `<?xml version="1.0" encoding="utf-8" ?>
+<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:prop><D:getetag/><C:calendar-data/></D:prop>
+  <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter>
 </C:calendar-query>`;
 }
 

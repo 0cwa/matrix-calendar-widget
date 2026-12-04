@@ -19,14 +19,15 @@ import Joi from 'joi';
 import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
-import { IAppConfiguration } from './IAppConfiguration';
 import {
   DEFAULT_CALDAV_EVENT_RESPONSE_MAX_BYTES,
   MAX_CALDAV_EVENT_RESPONSE_MAX_BYTES,
 } from './caldav/CalDavTransportLimits';
+import { IAppConfiguration } from './IAppConfiguration';
 import { isMatrixServerName } from './service/MatrixIdentifiers';
 import { parseRoomCalendarBindings } from './service/RoomCalendarBindingResolver';
 import type { RoomCalendarPrincipalMode } from './service/RoomCalendarPrincipalIdentity';
+import { parseSableCalendarMirrorPairs } from './service/SableCalendarMirror';
 
 const optionalEnvironmentValue = (
   value: string | undefined,
@@ -416,6 +417,13 @@ function createConfiguration() {
       process.env.ROOM_CALENDAR_ACTION_MESSAGES_ENABLED,
       false,
     ),
+    sable_calendar_mirror_pairs: parseSableCalendarMirrorPairs(
+      process.env.SABLE_CALENDAR_MIRRORS,
+    ),
+    sable_calendar_mirror_poll_interval_ms: toNumber(
+      process.env.SABLE_CALENDAR_MIRROR_POLL_INTERVAL_MS,
+      60_000,
+    ),
 
     meetingwidget_url: process.env.MEETINGWIDGET_URL as string,
     meetingwidget_name: process.env.MEETINGWIDGET_NAME ?? 'Matrix Calendar',
@@ -566,6 +574,11 @@ export const ValidationSchema = Joi.object({
   ),
   MATRIX_CALENDAR_REMINDER_CONFIGURATION_ENABLED: Joi.boolean(),
   ROOM_CALENDAR_ACTION_MESSAGES_ENABLED: Joi.boolean(),
+  SABLE_CALENDAR_MIRRORS: Joi.string().empty(''),
+  SABLE_CALENDAR_MIRROR_POLL_INTERVAL_MS: Joi.number()
+    .integer()
+    .min(30_000)
+    .max(300_000),
 
   MEETINGWIDGET_URL: Joi.string().required().uri(),
   MEETINGWIDGET_NAME: Joi.string(),

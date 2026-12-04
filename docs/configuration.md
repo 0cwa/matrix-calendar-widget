@@ -112,6 +112,21 @@ and exact binding checks apply server-side on every relevant operation.
 | `ROOM_CALENDAR_REMINDER_DELIVERY_ENABLED`        | Scheduled whole-room mentions                                    | Room access, selected principal, binding, canonical supported alarm, reminder database, confirmed room encryption state, an encryption-ready selected sender for encrypted rooms, and current mention permission.                      |
 | `ROOM_CALENDAR_ACTION_MESSAGES_ENABLED`          | Best-effort notices after successful room widget event mutations | An authorized successful mutation and safe Matrix sending. Failure does not roll back the CalDAV change.                                                                                                                               |
 
+The Sable mirror is a separate default-off opt-in. Set
+`SABLE_CALENDAR_MIRRORS` to a JSON array of explicit source and destination
+room pairs; an empty or unset value disables polling. Each source must resolve
+to an app-owned room-calendar binding. The destination must be a private,
+invite-only Sable calendar room whose joined audience is a subset of the source
+room's current joined audience. The mirror also requires
+`ROOM_CALENDAR_ACCESS_ENABLED=true` and
+`MATRIX_CALENDAR_REMINDER_DATABASE_URL` for durable checkpoints. Polling is
+sequential and defaults to 60 seconds; `SABLE_CALENDAR_MIRROR_POLL_INTERVAL_MS`
+accepts 30,000–300,000 milliseconds.
+
+```sh
+SABLE_CALENDAR_MIRRORS='[{"sourceRoomId":"!team:example.org","destinationRoomId":"!sable:example.org"}]'
+```
+
 ### Bindings and setup actors
 
 `ROOM_CALENDAR_BINDINGS` is an optional server-only JSON array. Each canonical
