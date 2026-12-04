@@ -202,6 +202,16 @@ describe('account REPORT href scope', () => {
         .join('')}</C:calendar-multiget>`,
     );
 
+  it('accepts a calendar query with an empty component filter and no hrefs', () => {
+    const query = Buffer.from(`<?xml version="1.0"?>
+      <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+        <D:prop><D:getetag/></D:prop>
+        <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter>
+      </C:calendar-query>`);
+
+    expect(reportHrefsStayInAlias(query, APP_ID, KEEP)).toBe(true);
+  });
+
   it('accepts hrefs inside the requested alias only', () => {
     expect(
       reportHrefsStayInAlias(

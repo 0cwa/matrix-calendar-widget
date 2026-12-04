@@ -19,7 +19,7 @@ import { XMLValidator } from 'fast-xml-parser';
 const HREF_PATTERN =
   /<(?:[A-Za-z_][\w.-]*:)?href(?:\s[^>]*)?>([^<]*)<\/(?:[A-Za-z_][\w.-]*:)?href\s*>/gu;
 const XML_TOKEN_PATTERN =
-  /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<((?:[A-Za-z_][\w.-]*:)?[A-Za-z_][\w.-]*)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?\s*(\/)?\s*>|<\/((?:[A-Za-z_][\w.-]*:)?[A-Za-z_][\w.-]*)\s*>/gu;
+  /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<((?:[A-Za-z_][\w.-]*:)?[A-Za-z_][\w.-]*)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?\s*\/?\s*>|<\/((?:[A-Za-z_][\w.-]*:)?[A-Za-z_][\w.-]*)\s*>/gu;
 // One start, end, or empty-element tag with optional quoted attributes.
 const TAG_PATTERN =
   /<(\/)?(?:([A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)((?:\s+[^\s=<>/"']+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/)?>/gu;
@@ -227,10 +227,10 @@ function hasCommentOrProcessingInstructionInsideHref(xml: string): boolean {
       continue;
     }
     const opening = match[1];
-    const closing = match[3];
+    const closing = match[2];
     if (closing) {
       if (stack.pop() !== closing) return true;
-    } else if (opening && match[2] !== '/') {
+    } else if (opening && !/\/\s*>$/u.test(token)) {
       stack.push(opening);
     }
   }
