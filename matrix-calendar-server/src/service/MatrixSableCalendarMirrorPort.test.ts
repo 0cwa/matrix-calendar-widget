@@ -70,7 +70,12 @@ function harness(fetchImpl: typeof fetch = fetch) {
       '@alice:example.org',
       '@bot:example.org',
     ]),
-    doRequest: jest.fn(async () => ({ event_id: '$published' })),
+    doRequest: jest.fn(async (_method: string, path: string) => {
+      if (path === '/_matrix/client/v3/account/whoami')
+        return { user_id: '@bot:example.org', device_id: 'DEVICE' };
+      if (path.includes('/messages?')) return { chunk: [], start: 'boundary' };
+      return { event_id: '$published' };
+    }),
     getEvent: jest.fn(async (_room: string, eventId: string) => ({
       room_id: pair.destinationRoomId,
       sender: '@bot:example.org',
@@ -134,6 +139,34 @@ describe('MatrixSableCalendarMirrorPort', () => {
     expect(h.matrix.sendStateEvent).not.toHaveBeenCalled();
   });
 
+  it('requires steward power for room policy state changes', async () => {
+    const h = harness();
+    h.matrix.getRoomStateEvent.mockImplementation(async (_room, type) => {
+      if (type === 'm.room.create') return { type: 'chat.commet.calendar' };
+      if (type === 'm.room.join_rules') return { join_rule: 'invite' };
+      if (type === 'm.room.history_visibility')
+        return { history_visibility: 'joined' };
+      if (type === 'm.room.power_levels')
+        return {
+          users: { '@bot:example.org': 60 },
+          events: {
+            [SABLE_CALENDAR_EVENTS_EVENT]: 50,
+            [SABLE_CALENDAR_CREATE_EVENT]: 50,
+            'chat.commet.calendars': 50,
+            'm.room.join_rules': 75,
+          },
+          state_default: 50,
+          redact: 50,
+        };
+      if (type === 'chat.commet.calendars') return { calendars: ['$anchor'] };
+      throw new MissingStateError('missing');
+    });
+    await expect(h.port.inspectRooms(pair)).resolves.toMatchObject({
+      botIsSteward: false,
+      destinationCanSendCalendarEvents: false,
+    });
+  });
+
   it('publishes with the supplied Matrix transaction endpoint and refuses foreign redactions', async () => {
     const h = harness();
     await h.port.inspectRooms(pair);
@@ -172,6 +205,80 @@ describe('MatrixSableCalendarMirrorPort', () => {
       h.port.redactOwnedEvent(pair, '$foreign', 'redaction-txn'),
     ).rejects.toThrow('not owned');
     expect(h.matrix.doRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('captures a send boundary and the authenticated Matrix user and device', async () => {
+    const h = harness();
+    await expect(h.port.capturePublicationScope(pair)).resolves.toEqual({
+      boundary: 'boundary',
+      sender: '@bot:example.org',
+      deviceId: 'DEVICE',
+    });
+    expect(h.matrix.doRequest).toHaveBeenCalledWith(
+      'GET',
+      '/_matrix/client/v3/account/whoami',
+    );
+  });
+
+  it('scans backward one page at a time from the captured timeline boundary', async () => {
+    const h = harness();
+    h.matrix.doRequest
+      .mockResolvedValueOnce({
+        chunk: Array.from({ length: 100 }, () => ({})),
+        start: 'boundary',
+        end: 'older-page-1',
+      } as never)
+      .mockResolvedValueOnce({
+        chunk: Array.from({ length: 100 }, () => ({})),
+        start: 'older-page-1',
+        end: 'older-page-2',
+      } as never)
+      .mockResolvedValueOnce({
+        chunk: Array.from({ length: 100 }, () => ({})),
+        start: 'older-page-2',
+        end: 'older-page-3',
+      } as never)
+      .mockResolvedValueOnce({
+        chunk: [
+          {
+            event_id: '$late-marker',
+            type: 'chat.commet.calendar_events',
+            sender: '@bot:example.org',
+            room_id: pair.destinationRoomId,
+            content: {
+              'org.matrix-calendar-widget.sable_mirror': { marker: 'marker' },
+            },
+          },
+        ],
+        start: 'older-page-3',
+      } as never);
+    let cursor: string | undefined;
+    let result = await h.port.findPublishedEvent(
+      pair,
+      'marker',
+      'boundary',
+      cursor,
+    );
+    for (const token of ['older-page-1', 'older-page-2', 'older-page-3']) {
+      expect(result).toEqual({ complete: false, cursor: token });
+      cursor = result.cursor;
+      result = await h.port.findPublishedEvent(
+        pair,
+        'marker',
+        'boundary',
+        cursor,
+      );
+    }
+    expect(result).toEqual({ complete: true, eventId: '$late-marker' });
+    expect(
+      h.matrix.doRequest.mock.calls.filter((call) =>
+        String(call[1]).includes('/messages?'),
+      ),
+    ).toHaveLength(4);
+    expect(h.matrix.doRequest.mock.calls.at(-1)?.[1]).toContain('to=boundary');
+    expect(h.matrix.doRequest.mock.calls.at(-1)?.[1]).toContain(
+      'from=older-page-3',
+    );
   });
 
   it('denies dispatch without the existing valid calendar anchor and never provisions room state', async () => {

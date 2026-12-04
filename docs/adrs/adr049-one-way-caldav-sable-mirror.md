@@ -25,7 +25,8 @@ experimental interoperability is isolated behind a server feature gate.
 2. The first release supports only one private, invite-only Sable calendar room
    that is also the existing source room with its authoritative calendar
    binding. Require joined-only history visibility and steward-level power for
-   the Sable event types, calendar index state, redaction, and anchor. Missing
+   the Sable event types, calendar index state, redaction, and room policy
+   state (join rules, history visibility, encryption, and power levels). Missing
    or unavailable Matrix state denies dispatch. Cross-room copies are deferred:
    they need a separately designed membership lifecycle. A normal existing
    calendar room needs a newly typed room for a pilot; live bindings are not
@@ -34,13 +35,19 @@ experimental interoperability is isolated behind a server feature gate.
    anchor, `chat.commet.calendars` state at the empty state key to bind the
    anchor, and `chat.commet.calendar_events` events with `m.relates_to` set to
    `m.reference`, the Sable RFC 8984 format, and an event entry containing the
-   stable CalDAV UID. The mirror confirms the existing bot-owned anchor and
-   index; it does not provision or rewrite room state.
+   stable CalDAV UID. The mirror confirms the existing anchor and index; it
+   does not provision or rewrite room state. The adapter validates the anchor's
+   type and room but does not check its sender, so it is not established as
+   bot-owned by this implementation.
 4. Persist the canonical revision, published event ID, pending publication
    identity, and pending redactions. Each publication uses a fresh Matrix
    transaction ID and an opaque bot-owned marker. Persist the intent before
-   sending, then recover accepted-but-unacknowledged sends by a bounded timeline
-   lookup before retrying. Never replay a superseded payload; keep unresolved
+   sending, then recover accepted-but-unacknowledged sends with a pre-send
+   timeline boundary and a durable cursor, scanning at most 32 pages per poll
+   and one page per selected intent. Least recently scanned records go first.
+   Incomplete or unavailable lookups hold the intent. Retry the same
+   intent only while the original authenticated user and device still match.
+   Never replay a superseded payload; keep unresolved
    intents discoverable until safe. Retire old revisions only after the
    replacement is safely checkpointed.
    Cancellation may redact only checkpoint-owned event IDs, and only after a
@@ -56,9 +63,11 @@ experimental interoperability is isolated behind a server feature gate.
 
 ## Consequences
 
-- The destination is a read-only projection for participants. Sable-native
-  edits can temporarily appear as the newest UID version until a subsequent
-  CalDAV poll publishes the canonical version; no Sable edit is imported.
+- Matrix is read-only as a source: Sable-native edits are never imported.
+  The mirror can redact only event IDs in its durable checkpoint after a
+  canonical change or cancellation. Sable-native edits can temporarily appear
+  as the newest UID version until the next CalDAV poll publishes the canonical
+  version.
 - PostgreSQL checkpoint state is required for safe retries and cancellation.
   Without it, the feature remains disabled.
 - PostgreSQL advisory locks serialize room reconciliation across replicas.

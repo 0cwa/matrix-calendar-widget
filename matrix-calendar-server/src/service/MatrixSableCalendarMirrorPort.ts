@@ -129,12 +129,21 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
       levels.events?.[SABLE_CALENDARS_STATE_EVENT],
       levels.state_default,
     );
+    const policyThresholds = [
+      'm.room.join_rules',
+      'm.room.history_visibility',
+      'm.room.encryption',
+      'm.room.power_levels',
+    ].map((type) =>
+      effectivePower(levels.events?.[type], levels.state_default),
+    );
     const stewardThreshold = Math.max(
       50,
       eventThreshold,
       redactThreshold,
       createThreshold,
       indexThreshold,
+      ...policyThresholds,
     );
     const botIsSteward = senderPower >= stewardThreshold;
     const canSend =
@@ -169,6 +178,8 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
         create.type === SABLE_CALENDAR_ROOM_TYPE &&
         joinRule.join_rule === 'invite' &&
         visibility === 'private' &&
+        isRecord(historyVisibility) &&
+        historyVisibility.history_visibility === 'joined' &&
         canRedactOwn,
     };
     if (isEligibleSableCalendarMirrorRooms(eligible)) {
@@ -274,6 +285,33 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
     return result.event_id;
   }
 
+  async capturePublicationScope(
+    pair: SableCalendarMirrorPair,
+    signal?: AbortSignal,
+  ) {
+    assertNotAborted(signal);
+    const identity: unknown = await this.matrix.doRequest(
+      'GET',
+      '/_matrix/client/v3/account/whoami',
+    );
+    if (
+      !isRecord(identity) ||
+      typeof identity.user_id !== 'string' ||
+      typeof identity.device_id !== 'string' ||
+      !identity.device_id
+    )
+      throw new Error('Matrix publication device scope is unavailable');
+    const sender = await this.matrix.getUserId();
+    if (identity.user_id !== sender)
+      throw new Error('Matrix publication sender scope changed');
+    const path = `/_matrix/client/v3/rooms/${encodeURIComponent(pair.destinationRoomId)}/messages?${new URLSearchParams({ dir: 'b', limit: '1' })}`;
+    const page: unknown = await this.matrix.doRequest('GET', path);
+    assertNotAborted(signal);
+    if (!isRecord(page) || typeof page.start !== 'string')
+      throw new Error('Matrix timeline boundary is unavailable');
+    return { boundary: page.start, sender, deviceId: identity.device_id };
+  }
+
   async redactOwnedEvent(
     pair: SableCalendarMirrorPair,
     eventId: string,
@@ -300,38 +338,41 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
   async findPublishedEvent(
     pair: SableCalendarMirrorPair,
     marker: string,
+    boundary: string,
+    cursor: string | undefined,
     signal?: AbortSignal,
-  ): Promise<string | undefined> {
+  ): Promise<{ eventId?: string; cursor?: string; complete: boolean }> {
     const sender = await this.matrix.getUserId();
-    let from: string | undefined;
-    for (let page = 0; page < 3; page += 1) {
-      assertNotAborted(signal);
-      const query = new URLSearchParams({ dir: 'b', limit: '100' });
-      if (from) query.set('from', from);
-      const path = `/_matrix/client/v3/rooms/${encodeURIComponent(pair.destinationRoomId)}/messages?${query}`;
-      const result: unknown = await this.matrix.doRequest('GET', path);
-      if (!isRecord(result) || !Array.isArray(result.chunk)) return undefined;
-      for (const candidate of result.chunk) {
-        if (
-          isRecord(candidate) &&
-          typeof candidate.event_id === 'string' &&
-          candidate.type === SABLE_CALENDAR_EVENTS_EVENT &&
-          candidate.sender === sender &&
-          candidate.room_id === pair.destinationRoomId &&
-          isRecord(candidate.content) &&
-          isRecord(
-            candidate.content['org.matrix-calendar-widget.sable_mirror'],
-          ) &&
-          candidate.content['org.matrix-calendar-widget.sable_mirror']
-            .marker === marker
-        )
-          return candidate.event_id;
-      }
-      if (typeof result.end !== 'string' || result.end === from)
-        return undefined;
-      from = result.end;
+    assertNotAborted(signal);
+    const query = new URLSearchParams({ dir: 'b', limit: '100', to: boundary });
+    if (cursor) query.set('from', cursor);
+    const path = `/_matrix/client/v3/rooms/${encodeURIComponent(pair.destinationRoomId)}/messages?${query}`;
+    const result: unknown = await this.matrix.doRequest('GET', path);
+    if (
+      !isRecord(result) ||
+      !Array.isArray(result.chunk) ||
+      typeof result.start !== 'string'
+    )
+      return { complete: false, cursor };
+    for (const candidate of result.chunk) {
+      if (
+        isRecord(candidate) &&
+        typeof candidate.event_id === 'string' &&
+        candidate.type === SABLE_CALENDAR_EVENTS_EVENT &&
+        candidate.sender === sender &&
+        candidate.room_id === pair.destinationRoomId &&
+        isRecord(candidate.content) &&
+        isRecord(
+          candidate.content['org.matrix-calendar-widget.sable_mirror'],
+        ) &&
+        candidate.content['org.matrix-calendar-widget.sable_mirror'].marker ===
+          marker
+      )
+        return { eventId: candidate.event_id, complete: true };
     }
-    return undefined;
+    if (typeof result.end !== 'string') return { complete: true };
+    if (result.end === cursor) return { complete: false, cursor };
+    return { complete: false, cursor: result.end };
   }
 
   withRoomLock<T>(pair: SableCalendarMirrorPair, action: () => Promise<T>) {

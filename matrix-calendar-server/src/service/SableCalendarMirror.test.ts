@@ -24,6 +24,7 @@ import {
   runSableCalendarMirrorOnce,
   SABLE_CALENDAR_EVENT_FORMAT,
   SABLE_CALENDAR_EVENTS_EVENT,
+  SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL,
   SABLE_CALENDAR_ROOM_TYPE,
   SableCalendarMirrorError,
   type SableCalendarMirrorPair,
@@ -68,7 +69,9 @@ type TestPort = SableCalendarMirrorPort & {
   saveCalls: number;
   failRedact: boolean;
   failPublishAfterAccept: boolean;
+  failPublishBeforeAccept: boolean;
   transactionEvents: Map<string, string>;
+  checkedMarkers: string[];
 };
 
 function createPort(): TestPort {
@@ -103,12 +106,20 @@ function createPort(): TestPort {
     saveCalls: 0,
     failRedact: false,
     failPublishAfterAccept: false,
+    failPublishBeforeAccept: false,
     transactionEvents: new Map<string, string>(),
+    checkedMarkers: [] as string[],
     withRoomLock: jest.fn(async (_pair, action) => action()),
     findPublishedEvent: jest.fn(async (_pair, marker) => {
+      port.checkedMarkers.push(marker);
       const match = port.published.find((item) => item.marker === marker);
-      return match?.eventId;
+      return { eventId: match?.eventId, complete: true };
     }),
+    capturePublicationScope: jest.fn(async () => ({
+      boundary: 'boundary',
+      sender: '@bot:example.org',
+      deviceId: 'DEVICE',
+    })),
     inspectRooms: jest.fn(async () => port.rooms),
     readCanonicalSource: jest.fn(async () => port.snapshot),
     listOwnedProjections: jest.fn(async () =>
@@ -119,6 +130,10 @@ function createPort(): TestPort {
       ),
     ),
     publish: jest.fn(async (_pair, uid, projection, txn, marker) => {
+      if (port.failPublishBeforeAccept) {
+        port.failPublishBeforeAccept = false;
+        throw new Error('Matrix rejected before accepting');
+      }
       const previous = port.transactionEvents.get(txn);
       if (previous) {
         port.published.push({
@@ -153,6 +168,7 @@ function createPort(): TestPort {
       port.saveCalls += 1;
       if (port.failSave) throw new Error('save failed');
       if (port.saveCalls === port.failSaveAt) throw new Error('save failed');
+      port.records.delete(record.uid);
       port.records.set(record.uid, record);
     }),
   });
@@ -292,6 +308,134 @@ describe('Sable calendar mirror', () => {
     expect(port.records.get('event-uid')?.currentEventId).toBe('$owned-1');
   });
 
+  it('makes a recovered accepted replacement current and retires the prior owned event', async () => {
+    const port = createPort();
+    await runSableCalendarMirrorOnce(pair, port);
+    port.snapshot = {
+      authoritative: true,
+      events: [event({ title: 'Changed' })],
+    };
+    port.failPublishAfterAccept = true;
+    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+      'Matrix response lost',
+    );
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.records.get('event-uid')?.currentEventId).toBe('$owned-2');
+    expect(port.redacted).toEqual(['$owned-1']);
+  });
+
+  it('advances one lookup page for every pending UID in the same poll', async () => {
+    const port = createPort();
+    port.snapshot = {
+      authoritative: true,
+      events: [event(), event({ uid: 'event-two' })],
+    };
+    for (const uid of ['event-uid', 'event-two']) {
+      port.records.set(uid, {
+        sourceRoomId: pair.sourceRoomId,
+        destinationRoomId: pair.destinationRoomId,
+        uid,
+        revision: '',
+        currentEventId: '',
+        pendingRedactionEventIds: [],
+        cancelled: false,
+        pendingPublications: [
+          {
+            revision: 'lost',
+            transactionId: `txn-${uid}`,
+            marker: `marker-${uid}`,
+            boundary: 'start',
+            cursor: 'older',
+            sender: '@bot:example.org',
+            deviceId: 'DEVICE',
+          },
+        ],
+      });
+    }
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.checkedMarkers).toEqual([
+      'marker-event-uid',
+      'marker-event-two',
+    ]);
+  });
+
+  it('caps recovery work per poll and advances the backlog fairly', async () => {
+    const port = createPort();
+    const count = SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL + 1;
+    port.snapshot = {
+      authoritative: true,
+      events: Array.from({ length: count }, (_, index) =>
+        event({ uid: `uid-${index}` }),
+      ),
+    };
+    for (let index = 0; index < count; index += 1) {
+      const sourceEvent = event({ uid: `uid-${index}` });
+      const projected = projectSableCalendarEvent(sourceEvent);
+      if (projected.kind !== 'project') throw new Error('expected projection');
+      port.records.set(sourceEvent.uid, {
+        sourceRoomId: pair.sourceRoomId,
+        destinationRoomId: pair.destinationRoomId,
+        uid: sourceEvent.uid,
+        revision: '',
+        currentEventId: '',
+        pendingRedactionEventIds: [],
+        cancelled: false,
+        pendingPublications: [
+          {
+            revision: projected.projection.revision,
+            transactionId: `txn-${index}`,
+            marker: `marker-${index}`,
+            boundary: 'start',
+            sender: '@bot:example.org',
+            deviceId: 'DEVICE',
+          },
+        ],
+      });
+    }
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.checkedMarkers).toHaveLength(
+      SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL,
+    );
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.checkedMarkers.at(-1)).toBe(`marker-${count - 1}`);
+  });
+
+  it('retries an unaccepted unchanged intent with the same transaction after a complete lookup', async () => {
+    const port = createPort();
+    port.failPublishBeforeAccept = true;
+    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+      'Matrix rejected before accepting',
+    );
+    const firstIntent = port.records.get('event-uid')?.pendingPublications?.[0];
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.published).toHaveLength(1);
+    expect(port.published[0].txn).toBe(firstIntent?.transactionId);
+    expect(port.published[0].marker).toBe(firstIntent?.marker);
+  });
+
+  it('holds a retry when the authenticated Matrix device scope changed', async () => {
+    const port = createPort();
+    port.failPublishBeforeAccept = true;
+    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+      'Matrix rejected before accepting',
+    );
+    const firstIntent = port.records.get('event-uid')?.pendingPublications?.[0];
+    port.capturePublicationScope = jest.fn(async () => ({
+      boundary: 'boundary',
+      sender: '@bot:example.org',
+      deviceId: 'NEW-DEVICE',
+    }));
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.published).toHaveLength(0);
+    port.capturePublicationScope = jest.fn(async () => ({
+      boundary: 'boundary',
+      sender: '@bot:example.org',
+      deviceId: 'DEVICE',
+    }));
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.published[0].txn).toBe(firstIntent?.transactionId);
+  });
+
   it('recovers an accepted publication when its follow-up checkpoint fails', async () => {
     const port = createPort();
     port.failSaveAt = 2;
@@ -386,6 +530,19 @@ describe('Sable calendar mirror', () => {
       'ineligible',
     );
     expect(port.readCanonicalSource).not.toHaveBeenCalled();
+  });
+
+  it('revalidates room policy after the authoritative CalDAV read', async () => {
+    const port = createPort();
+    const readCanonicalSource = port.readCanonicalSource as jest.Mock;
+    port.inspectRooms = jest.fn(async () =>
+      readCanonicalSource.mock.calls.length > 0
+        ? { ...port.rooms, destinationCanSendCalendarEvents: false }
+        : port.rooms,
+    );
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.readCanonicalSource).toHaveBeenCalledTimes(1);
+    expect(port.published).toEqual([]);
   });
 
   it('cleans checkpoint-owned events when source binding is unavailable but room authority remains safe', async () => {

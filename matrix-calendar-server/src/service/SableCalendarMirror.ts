@@ -22,6 +22,7 @@ export const SABLE_CALENDAR_CREATE_EVENT = 'chat.commet.calendar_create';
 export const SABLE_CALENDARS_STATE_EVENT = 'chat.commet.calendars';
 export const SABLE_CALENDAR_EVENTS_EVENT = 'chat.commet.calendar_events';
 export const SABLE_CALENDAR_EVENT_FORMAT = 'chat.commet.calendar.event.rfc8984';
+export const SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL = 32;
 
 export type SableCalendarMirrorPair = Readonly<{
   sourceRoomId: string;
@@ -64,6 +65,11 @@ export type SableCalendarMirrorRecord = Readonly<{
     revision: string;
     transactionId: string;
     marker: string;
+    boundary?: string;
+    cursor?: string;
+    lookupComplete?: boolean;
+    sender?: string;
+    deviceId?: string;
   }[];
 }>;
 
@@ -124,6 +130,10 @@ export interface SableCalendarMirrorPort {
     marker: string,
     signal?: AbortSignal,
   ): Promise<string>;
+  capturePublicationScope(
+    pair: SableCalendarMirrorPair,
+    signal?: AbortSignal,
+  ): Promise<{ boundary: string; sender: string; deviceId: string }>;
   redactOwnedEvent(
     pair: SableCalendarMirrorPair,
     eventId: string,
@@ -133,8 +143,10 @@ export interface SableCalendarMirrorPort {
   findPublishedEvent(
     pair: SableCalendarMirrorPair,
     marker: string,
+    boundary: string,
+    cursor: string | undefined,
     signal?: AbortSignal,
-  ): Promise<string | undefined>;
+  ): Promise<{ eventId?: string; cursor?: string; complete: boolean }>;
   withRoomLock<T>(
     pair: SableCalendarMirrorPair,
     action: () => Promise<T>,
@@ -359,9 +371,9 @@ async function runLocked(
   port: SableCalendarMirrorPort,
   signal?: AbortSignal,
 ): Promise<void> {
-  const roomState = await port.inspectRooms(pair, signal);
-  if (!isEligibleSableCalendarMirrorRooms(roomState)) {
-    if (roomState.safeForOwnedCleanup) {
+  const initialRoomState = await port.inspectRooms(pair, signal);
+  if (!isEligibleSableCalendarMirrorRooms(initialRoomState)) {
+    if (initialRoomState.safeForOwnedCleanup) {
       const cleanupRecords = await port.listOwnedProjections(pair, signal);
       if (cleanupRecords.length > 0) {
         const recovered = await recoverPendingPublications(
@@ -371,7 +383,7 @@ async function runLocked(
           signal,
         );
         for (const record of recovered) {
-          await retireProjection(pair, record, port, signal, true);
+          await retireProjectionIfNeeded(pair, record, port, signal);
         }
         return;
       }
@@ -382,12 +394,21 @@ async function runLocked(
   let records = await port.listOwnedProjections(pair, signal);
   const byUid = new Map(records.map((record) => [record.uid, record]));
 
-  records = await recoverPendingPublications(pair, records, port, signal);
-  for (const record of records) byUid.set(record.uid, record);
-
   const source = await port.readCanonicalSource(pair, signal);
   if (!source.authoritative)
     throw new SableCalendarMirrorError('source-unavailable');
+  const roomState = await port.inspectRooms(pair, signal);
+  const eligibleAfterRead = isEligibleSableCalendarMirrorRooms(roomState);
+  records = await recoverPendingPublications(pair, records, port, signal);
+  for (const record of records) byUid.set(record.uid, record);
+  if (!eligibleAfterRead) {
+    if (roomState.safeForOwnedCleanup) {
+      for (const record of records)
+        await retireProjectionIfNeeded(pair, record, port, signal);
+      return;
+    }
+    throw new SableCalendarMirrorError('ineligible');
+  }
   const observed = new Set<string>();
   const held = new Set<string>();
 
@@ -406,7 +427,8 @@ async function runLocked(
     observed.add(uid);
     const existing = byUid.get(uid);
     if (result.kind === 'cancel') {
-      if (existing) await retireProjection(pair, existing, port, signal, true);
+      if (existing)
+        await retireProjectionIfNeeded(pair, existing, port, signal);
       continue;
     }
     if (
@@ -420,12 +442,46 @@ async function runLocked(
     const pending = existing?.pendingPublications?.find(
       (item) => item.revision === result.projection.revision,
     );
-    if (pending) continue;
-    const intent = {
-      revision: result.projection.revision,
-      transactionId: `sable-calendar-${randomUUID()}`,
-      marker: randomUUID(),
-    };
+    let intent = pending;
+    if (intent) {
+      if (!intent.boundary || !intent.sender || !intent.deviceId) continue;
+      if (!intent.lookupComplete) continue;
+      const currentScope = await port
+        .capturePublicationScope(pair, signal)
+        .catch(() => undefined);
+      if (
+        !currentScope ||
+        currentScope.sender !== intent.sender ||
+        currentScope.deviceId !== intent.deviceId
+      )
+        continue;
+      intent = { ...intent, lookupComplete: false };
+      const prepared = {
+        ...(existing as SableCalendarMirrorRecord),
+        pendingPublications: (existing?.pendingPublications ?? []).map(
+          (item) => (item.marker === pending?.marker ? intent! : item),
+        ),
+      };
+      await port.save(prepared, signal);
+      byUid.set(uid, prepared);
+    } else {
+      const scope = await port.capturePublicationScope(pair, signal);
+      intent = {
+        revision: result.projection.revision,
+        transactionId: `sable-calendar-${randomUUID()}`,
+        marker: randomUUID(),
+        ...scope,
+      };
+    }
+    const dispatchRoomState = await port.inspectRooms(pair, signal);
+    if (!isEligibleSableCalendarMirrorRooms(dispatchRoomState)) {
+      if (dispatchRoomState.safeForOwnedCleanup) {
+        if (existing)
+          await retireProjectionIfNeeded(pair, existing, port, signal);
+        return;
+      }
+      throw new SableCalendarMirrorError('ineligible');
+    }
     const intentRecord = {
       sourceRoomId: pair.sourceRoomId,
       destinationRoomId: pair.destinationRoomId,
@@ -483,7 +539,7 @@ async function runLocked(
       await flushPendingRedactions(pair, record, port, signal);
       continue;
     }
-    await retireProjection(pair, record, port, signal, true);
+    await retireProjectionIfNeeded(pair, record, port, signal);
   }
 }
 
@@ -494,6 +550,7 @@ async function recoverPendingPublications(
   signal?: AbortSignal,
 ): Promise<SableCalendarMirrorRecord[]> {
   const recovered: SableCalendarMirrorRecord[] = [];
+  let lookupCount = 0;
   for (const initial of records) {
     let record = initial;
     for (const pending of [...(record.pendingPublications ?? [])]) {
@@ -505,22 +562,54 @@ async function recoverPendingPublications(
         )
       )
         continue;
-      const eventId = await port.findPublishedEvent(
+      if (!pending.boundary) continue;
+      if (lookupCount >= SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL)
+        break;
+      lookupCount += 1;
+      const lookup = await port.findPublishedEvent(
         pair,
         pending.marker,
+        pending.boundary,
+        pending.cursor,
         signal,
       );
-      if (!eventId) continue;
+      const eventId = lookup.eventId;
+      if (!eventId) {
+        if (!lookup.complete) {
+          record = {
+            ...current,
+            pendingPublications: (current.pendingPublications ?? []).map(
+              (item) =>
+                item.marker === pending.marker
+                  ? { ...item, cursor: lookup.cursor, lookupComplete: false }
+                  : item,
+            ),
+          };
+          await port.save(record, signal);
+        } else {
+          record = {
+            ...current,
+            pendingPublications: (current.pendingPublications ?? []).map(
+              (item) =>
+                item.marker === pending.marker
+                  ? { ...item, lookupComplete: true }
+                  : item,
+            ),
+          };
+          await port.save(record, signal);
+        }
+        continue;
+      }
       record = {
         ...current,
-        currentEventId: current.currentEventId || eventId,
-        revision: current.currentEventId ? current.revision : pending.revision,
-        pendingRedactionEventIds: current.currentEventId
-          ? uniqueEventIds([
-              ...current.pendingRedactionEventIds,
-              ...(eventId === current.currentEventId ? [] : [eventId]),
-            ])
-          : current.pendingRedactionEventIds,
+        currentEventId: eventId,
+        revision: pending.revision,
+        pendingRedactionEventIds: uniqueEventIds([
+          ...current.pendingRedactionEventIds,
+          ...(current.currentEventId && current.currentEventId !== eventId
+            ? [current.currentEventId]
+            : []),
+        ]),
         pendingPublications: (current.pendingPublications ?? []).filter(
           (item) => item.marker !== pending.marker,
         ),
@@ -530,9 +619,9 @@ async function recoverPendingPublications(
       if (existing < 0) recovered.push(record);
       else recovered[existing] = record;
     }
-    const final = recovered.find((item) => item.uid === initial.uid) ?? initial;
-    if (!recovered.some((item) => item.uid === initial.uid))
-      recovered.push(final);
+    const existing = recovered.findIndex((item) => item.uid === initial.uid);
+    if (existing < 0) recovered.push(record);
+    else recovered[existing] = record;
   }
   return recovered;
 }
@@ -551,6 +640,21 @@ async function retireProjection(
   const updated = { ...record, pendingRedactionEventIds: pending, cancelled };
   await port.save(updated, signal);
   await flushPendingRedactions(pair, updated, port, signal);
+}
+
+async function retireProjectionIfNeeded(
+  pair: SableCalendarMirrorPair,
+  record: SableCalendarMirrorRecord,
+  port: SableCalendarMirrorPort,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (
+    record.cancelled &&
+    !record.currentEventId &&
+    record.pendingRedactionEventIds.length === 0
+  )
+    return;
+  await retireProjection(pair, record, port, signal, true);
 }
 
 async function flushPendingRedactions(

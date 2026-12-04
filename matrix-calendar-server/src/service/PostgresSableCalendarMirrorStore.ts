@@ -65,6 +65,11 @@ export class PostgresSableCalendarMirrorStore {
           revision: string;
           transactionId: string;
           marker: string;
+          boundary?: string;
+          cursor?: string;
+          lookupComplete?: boolean;
+          sender?: string;
+          deviceId?: string;
         }[];
         cancelled: boolean;
       }[]
@@ -74,6 +79,7 @@ export class PostgresSableCalendarMirrorStore {
       FROM matrix_calendar.sable_calendar_mirror
       WHERE source_room_id = ${pair.sourceRoomId}
         AND destination_room_id = ${pair.destinationRoomId}
+      ORDER BY updated_at ASC
     `;
     return rows.map((row) => ({
       sourceRoomId: row.source_room_id,
