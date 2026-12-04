@@ -32,3 +32,43 @@ one-time password must be replaced, not recovered.
 For room calendars, access will continue to follow current room calendar
 policy. Use the app-specific password only in the calendar app; never enter a
 Matrix password in a CalDAV client.
+
+## One account for all calendars
+
+When the operator has also enabled read-only calendar app accounts, open
+**Calendar options** and choose **Add to my calendar app**. The dialog lists
+the calendars that will sync: your personal calendars and the room calendars
+you can see whose calendar manager has allowed syncing to calendar apps.
+Choose **Create account** once.
+
+- On Android, **Open in DAVx⁵** starts account setup with the server address.
+  Enter the username and app password shown below it.
+- In Apple Calendar, add an account under **Other** › **Add CalDAV Account**.
+  In Thunderbird and other apps, add a CalDAV account. Enter the server
+  address, username, and app password.
+
+The app finds each calendar separately and can hide any of them. The account
+is read-only; make changes in Matrix. When you join a room whose calendar is
+shared, or leave one, the app's next sync adds or removes that calendar. A
+personal calendar you create in another app appears after you open the widget
+and choose **Add new calendars**. Calendar managers turn syncing on or off for
+their room in the same dialog; it is off by default.
+
+Each connected app has its own account, which expires after 90 days.
+**Replace password** issues new details and stops the old ones. **Stop
+syncing** revokes the account; the app keeps events it already downloaded.
+The **One calendar only** option opens the per-calendar access described
+above, for an app that should edit one calendar or see only that calendar.
+
+Before enabling this in an installation, an operator must check at least the
+following, using test accounts:
+
+- discovery and reads by two members of one room, plus isolation from a third
+  user who is not in it
+- separate calendars for personal calendars that contain identical event UIDs
+- refused writes
+- removal after leaving a room, disabling sharing, rebinding a room, or
+  revoking the account
+- refused malformed and cross-account paths, and denial during a transient
+  Matrix or database failure
+- one setup through a link and one manual setup in real calendar apps
