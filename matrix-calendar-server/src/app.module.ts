@@ -269,6 +269,13 @@ const privateCalendarClientStoreFactory: FactoryProvider<
     const store = new PostgresPrivateCalendarClientStore(sql);
     try {
       await store.migrate();
+      // ADR049: record the static bindings before serving anything. Failing
+      // startup here keeps any process from running with a binding the store
+      // has not seen, so a room that moves away and back needs a new opt-in.
+      await store.reconcileStaticRoomBindings(
+        appConfig.room_calendar_bindings,
+        new Date(),
+      );
       return store;
     } catch (error) {
       await store.onApplicationShutdown();

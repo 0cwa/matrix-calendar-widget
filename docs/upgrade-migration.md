@@ -69,7 +69,7 @@ coordinator requires a separate operator procedure for the second database.
 **Optional private-client PostgreSQL.** The independently gated private
 CalDAV-client store uses `MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_URL` and the
 `matrix_calendar_private_clients` schema. Its current source supports migration
-version 2. The server uses this store only when
+version 4. The server uses this store only when
 `MATRIX_CALENDAR_PRIVATE_CLIENTS_ENABLED=true` and the database URL is
 configured. Back up and record this schema separately when it uses a different
 database.

@@ -66,12 +66,31 @@ export type PrivateCalendarAccountAliasInsertResult =
   | Readonly<{ kind: 'capacity-reached' }>
   | Readonly<{ kind: 'unavailable' }>;
 
+/**
+ * A room's external-subscription opt-in. `enabled` is true only when the
+ * stored opt-in was made under the room's current binding generation, so a
+ * binding that moves away and back never revives an earlier decision.
+ */
 export type PrivateCalendarRoomSubscriptionPolicy = Readonly<{
   roomId: string;
   calendarId: string;
   enabled: boolean;
   updatedBy?: string;
   updatedAt?: Date;
+}>;
+
+export type NewPrivateCalendarRoomSubscriptionPolicy = Readonly<{
+  roomId: string;
+  calendarId: string;
+  enabled: boolean;
+  updatedBy: string;
+  updatedAt: Date;
+}>;
+
+/** One static `{ roomId, calendarId }` binding from operator configuration. */
+export type PrivateCalendarStaticRoomBinding = Readonly<{
+  roomId: string;
+  calendarId: string;
 }>;
 
 export type PrivateCalendarClientState = 'pending' | 'active' | 'revoked';
@@ -174,13 +193,32 @@ export interface PrivateCalendarClientStore {
     to: PrivateCalendarAccountAliasState,
   ): Promise<PrivateCalendarAccountAlias | undefined>;
 
-  /** Missing policy rows mean external subscriptions are disabled. */
+  /**
+   * Record the static bindings this process runs with before it serves any
+   * request. A static room whose calendar changed, that disappeared, or that
+   * replaced a dynamic row gets a new, never-reused binding generation, which
+   * disables every opt-in stored under an earlier generation. Callers must
+   * treat a failure as fatal so no process runs with an unrecorded binding.
+   */
+  reconcileStaticRoomBindings(
+    bindings: readonly PrivateCalendarStaticRoomBinding[],
+    now: Date,
+  ): Promise<void>;
+
+  /**
+   * Missing policy rows, and rows stored under an earlier binding generation
+   * of the room, mean external subscriptions are disabled.
+   */
   getRoomSubscriptionPolicy(
     roomId: string,
     calendarId: string,
   ): Promise<PrivateCalendarRoomSubscriptionPolicy>;
 
+  /**
+   * Store an opt-in for the caller-resolved current binding, pinned to the
+   * room's current binding generation.
+   */
   setRoomSubscriptionPolicy(
-    policy: Required<PrivateCalendarRoomSubscriptionPolicy>,
+    policy: NewPrivateCalendarRoomSubscriptionPolicy,
   ): Promise<PrivateCalendarRoomSubscriptionPolicy>;
 }

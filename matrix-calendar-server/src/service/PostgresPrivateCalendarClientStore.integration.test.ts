@@ -515,3 +515,196 @@ describeWithDatabase('PostgresPrivateCalendarClientStore integration', () => {
     ).toEqual({ kind: 'unavailable' });
   });
 });
+
+describeWithDatabase(
+  'PostgresPrivateCalendarClientStore room binding generations',
+  () => {
+    const roomA = '!binding-generation-a:example.test';
+    const roomB = '!binding-generation-b:example.test';
+    const dynamicRoom = '!binding-generation-dynamic:example.test';
+    const manager = '@binding-generation-manager:example.test';
+    const rooms = [roomA, roomB, dynamicRoom];
+    let sql: ReturnType<typeof postgres>;
+
+    /** A fresh client and store, as a restarted gateway would open them. */
+    async function restart(
+      bindings: readonly { roomId: string; calendarId: string }[],
+    ): Promise<PostgresPrivateCalendarClientStore> {
+      const store = new PostgresPrivateCalendarClientStore(sql);
+      await store.migrate();
+      await store.reconcileStaticRoomBindings(bindings, now);
+      return store;
+    }
+
+    async function enable(
+      store: PostgresPrivateCalendarClientStore,
+      roomId: string,
+      calendarId: string,
+    ): Promise<void> {
+      await store.setRoomSubscriptionPolicy({
+        roomId,
+        calendarId,
+        enabled: true,
+        updatedBy: manager,
+        updatedAt: now,
+      });
+    }
+
+    async function enabled(
+      store: PostgresPrivateCalendarClientStore,
+      roomId: string,
+      calendarId: string,
+    ): Promise<boolean> {
+      return (await store.getRoomSubscriptionPolicy(roomId, calendarId))
+        .enabled;
+    }
+
+    beforeAll(async () => {
+      sql = createTestPostgresClient();
+      await requireIsolatedTestDatabase(sql);
+      await new PostgresPrivateCalendarClientStore(sql).migrate();
+    });
+
+    beforeEach(async () => {
+      await sql`
+      DELETE FROM matrix_calendar_private_clients.room_subscription_policies
+      WHERE room_id = ANY(${rooms}::text[])
+    `;
+      await sql`
+      DELETE FROM matrix_calendar_private_clients.room_binding_generations
+    `;
+    });
+
+    afterAll(async () => {
+      await sql?.end({ timeout: 5 });
+    });
+
+    it('keeps an opt-in across restarts with an unchanged binding', async () => {
+      const config = [{ roomId: roomA, calendarId: 'gen-x' }];
+      await enable(await restart(config), roomA, 'gen-x');
+      await restart(config);
+      const reopened = await restart(config);
+
+      expect(await enabled(reopened, roomA, 'gen-x')).toBe(true);
+    });
+
+    it('does not revive an opt-in when a room moves to another calendar and back', async () => {
+      await enable(
+        await restart([{ roomId: roomA, calendarId: 'gen-x' }]),
+        roomA,
+        'gen-x',
+      );
+
+      // Config edited while stopped; the gateway then starts with A -> Y.
+      const moved = await restart([{ roomId: roomA, calendarId: 'gen-y' }]);
+      expect(await enabled(moved, roomA, 'gen-x')).toBe(false);
+      expect(await enabled(moved, roomA, 'gen-y')).toBe(false);
+
+      // Edited back to A -> X: the earlier decision stays off.
+      const back = await restart([{ roomId: roomA, calendarId: 'gen-x' }]);
+      expect(await enabled(back, roomA, 'gen-x')).toBe(false);
+
+      // A manager's fresh opt-in for the new binding works again.
+      await enable(back, roomA, 'gen-x');
+      expect(await enabled(back, roomA, 'gen-x')).toBe(true);
+    });
+
+    it('does not revive an opt-in after the binding is removed and restored', async () => {
+      const config = [{ roomId: roomA, calendarId: 'gen-x' }];
+      await enable(await restart(config), roomA, 'gen-x');
+      await restart([]);
+
+      expect(await enabled(await restart(config), roomA, 'gen-x')).toBe(false);
+    });
+
+    it('does not revive opt-ins when a calendar moves to another room and back', async () => {
+      const original = [
+        { roomId: roomA, calendarId: 'gen-x' },
+        { roomId: roomB, calendarId: 'gen-z' },
+      ];
+      const store = await restart(original);
+      await enable(store, roomA, 'gen-x');
+      await enable(store, roomB, 'gen-z');
+
+      const swapped = await restart([
+        { roomId: roomA, calendarId: 'gen-z' },
+        { roomId: roomB, calendarId: 'gen-x' },
+      ]);
+      for (const [roomId, calendarId] of [
+        [roomA, 'gen-x'],
+        [roomA, 'gen-z'],
+        [roomB, 'gen-x'],
+        [roomB, 'gen-z'],
+      ]) {
+        expect(await enabled(swapped, roomId, calendarId)).toBe(false);
+      }
+
+      const reverted = await restart(original);
+      expect(await enabled(reverted, roomA, 'gen-x')).toBe(false);
+      expect(await enabled(reverted, roomB, 'gen-z')).toBe(false);
+    });
+
+    it('never reuses a generation for the same binding', async () => {
+      const config = [{ roomId: roomA, calendarId: 'gen-x' }];
+      const generations: string[] = [];
+      for (const bindings of [config, [], config]) {
+        await restart(bindings);
+        const [row] = await sql<{ generation: string }[]>`
+        SELECT generation::text AS generation
+        FROM matrix_calendar_private_clients.room_binding_generations
+        WHERE room_id = ${roomA}
+      `;
+        if (row) generations.push(row.generation);
+      }
+
+      expect(generations).toHaveLength(2);
+      expect(BigInt(generations[1])).toBeGreaterThan(BigInt(generations[0]));
+    });
+
+    it('keeps dynamic opt-ins until a static binding claims the room', async () => {
+      const store = await restart([]);
+      await enable(store, dynamicRoom, 'gen-dynamic');
+      expect(await enabled(await restart([]), dynamicRoom, 'gen-dynamic')).toBe(
+        true,
+      );
+
+      const claimed = await restart([
+        { roomId: dynamicRoom, calendarId: 'gen-dynamic' },
+      ]);
+      expect(await enabled(claimed, dynamicRoom, 'gen-dynamic')).toBe(false);
+    });
+
+    it('treats opt-ins stored without a generation as off', async () => {
+      await restart([{ roomId: roomA, calendarId: 'gen-x' }]);
+      await sql`
+      INSERT INTO matrix_calendar_private_clients.room_subscription_policies (
+        room_id, calendar_id, enabled, updated_by, updated_at
+      ) VALUES (${roomA}, 'gen-x', TRUE, ${manager}, ${now})
+    `;
+
+      expect(
+        await enabled(
+          new PostgresPrivateCalendarClientStore(sql),
+          roomA,
+          'gen-x',
+        ),
+      ).toBe(false);
+    });
+
+    it('rejects an invalid static binding set without changing generations', async () => {
+      const store = await restart([{ roomId: roomA, calendarId: 'gen-x' }]);
+      await enable(store, roomA, 'gen-x');
+
+      await expect(
+        store.reconcileStaticRoomBindings(
+          [
+            { roomId: roomA, calendarId: 'gen-y' },
+            { roomId: roomB, calendarId: 'gen-y' },
+          ],
+          now,
+        ),
+      ).rejects.toThrow('Invalid static room bindings');
+      expect(await enabled(store, roomA, 'gen-x')).toBe(true);
+    });
+  },
+);

@@ -18,6 +18,7 @@ import postgres from 'postgres';
 import {
   NewPrivateCalendarAccountAlias,
   NewPrivateCalendarClientRecord,
+  NewPrivateCalendarRoomSubscriptionPolicy,
   PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN,
   PRIVATE_CALENDAR_CLIENT_LIMITS,
   PrivateCalendarAccountAlias,
@@ -31,6 +32,7 @@ import {
   PrivateCalendarClientStore,
   PrivateCalendarClientTarget,
   PrivateCalendarRoomSubscriptionPolicy,
+  PrivateCalendarStaticRoomBinding,
 } from '../model/IPrivateCalendarClientStore';
 import { isMatrixUserId } from './MatrixIdentifiers';
 import { isCanonicalMatrixRoomId } from './RoomCalendarBindingResolver';
@@ -72,6 +74,15 @@ type RoomSubscriptionPolicyRow = {
   enabled: boolean;
   updated_by: string;
   updated_at: Date | string;
+  /** True only when the row's generation is the room's current generation. */
+  current_generation: boolean;
+};
+
+type RoomBindingGenerationRow = {
+  room_id: string;
+  calendar_id: string;
+  origin: string;
+  generation: string;
 };
 
 const APP_ID_PATTERN = /^mcwpc~[a-f0-9]{48}$/u;
@@ -229,6 +240,29 @@ const STORE_MIGRATIONS = [
         updated_at timestamptz NOT NULL,
         PRIMARY KEY (room_id, calendar_id)
       );
+    `,
+  },
+  {
+    // ADR049: a room's opt-in belongs to one continuous binding. Every time a
+    // room's binding is (re)established it gets a never-reused generation
+    // from the sequence; opt-ins stored under another generation are off.
+    // Rows written before this version have no generation and stay off.
+    version: 4,
+    sql: `
+      CREATE SEQUENCE matrix_calendar_private_clients.room_binding_generation_seq
+        AS bigint NO CYCLE;
+      CREATE TABLE matrix_calendar_private_clients.room_binding_generations (
+        room_id text PRIMARY KEY,
+        calendar_id text NOT NULL UNIQUE,
+        origin text NOT NULL CHECK (origin IN ('static', 'dynamic')),
+        generation bigint NOT NULL UNIQUE
+          DEFAULT nextval('matrix_calendar_private_clients.room_binding_generation_seq'),
+        observed_at timestamptz NOT NULL
+      );
+      ALTER SEQUENCE matrix_calendar_private_clients.room_binding_generation_seq
+        OWNED BY matrix_calendar_private_clients.room_binding_generations.generation;
+      ALTER TABLE matrix_calendar_private_clients.room_subscription_policies
+        ADD COLUMN binding_generation bigint;
     `,
   },
 ];
@@ -783,6 +817,66 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
     return row ? readAlias(row) : undefined;
   }
 
+  async reconcileStaticRoomBindings(
+    bindings: readonly PrivateCalendarStaticRoomBinding[],
+    now: Date,
+  ): Promise<void> {
+    if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
+      throw new Error('Invalid static room binding reconciliation time');
+    }
+    const configured = new Map<string, string>();
+    const configuredCalendars = new Set<string>();
+    for (const binding of bindings) {
+      if (
+        !isCanonicalMatrixRoomId(binding.roomId) ||
+        !CALENDAR_ID_PATTERN.test(binding.calendarId) ||
+        configured.has(binding.roomId) ||
+        configuredCalendars.has(binding.calendarId)
+      ) {
+        throw new Error('Invalid static room bindings');
+      }
+      configured.set(binding.roomId, binding.calendarId);
+      configuredCalendars.add(binding.calendarId);
+    }
+
+    await this.sql.begin(async (transaction) => {
+      await transaction`SELECT pg_advisory_xact_lock(1464097347, 4)`;
+      const rows = await transaction<RoomBindingGenerationRow[]>`
+        SELECT room_id, calendar_id, origin, generation::text AS generation
+        FROM matrix_calendar_private_clients.room_binding_generations
+        FOR UPDATE
+      `;
+      const kept = new Set<string>();
+      const retired: string[] = [];
+      for (const row of rows) {
+        const keep =
+          row.origin === 'static'
+            ? configured.get(row.room_id) === row.calendar_id
+            : // Dynamic bindings are append-only. A dynamic row stays current
+              // only while no static binding claims its room or calendar.
+              row.origin === 'dynamic' &&
+              !configured.has(row.room_id) &&
+              !configuredCalendars.has(row.calendar_id);
+        if (keep) kept.add(row.room_id);
+        else retired.push(row.room_id);
+      }
+      if (retired.length > 0) {
+        await transaction`
+          DELETE FROM matrix_calendar_private_clients.room_binding_generations
+          WHERE room_id = ANY(${retired}::text[])
+        `;
+      }
+      for (const [roomId, calendarId] of configured) {
+        if (kept.has(roomId)) continue;
+        await transaction`
+          INSERT INTO matrix_calendar_private_clients.room_binding_generations (
+            room_id, calendar_id, origin, observed_at
+          ) VALUES (${roomId}, ${calendarId}, 'static', ${now})
+        `;
+      }
+    });
+  }
+
   async getRoomSubscriptionPolicy(
     roomId: string,
     calendarId: string,
@@ -794,17 +888,25 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
       throw new Error('Invalid room subscription policy target');
     }
     const [row] = await this.sql<RoomSubscriptionPolicyRow[]>`
-      SELECT *
-      FROM matrix_calendar_private_clients.room_subscription_policies
-      WHERE room_id = ${roomId}
-        AND calendar_id = ${calendarId}
+      SELECT policy.room_id, policy.calendar_id, policy.enabled,
+             policy.updated_by, policy.updated_at,
+             (binding.generation IS NOT NULL
+               AND policy.binding_generation IS NOT NULL
+               AND policy.binding_generation = binding.generation)
+               AS current_generation
+      FROM matrix_calendar_private_clients.room_subscription_policies AS policy
+      LEFT JOIN matrix_calendar_private_clients.room_binding_generations AS binding
+        ON binding.room_id = policy.room_id
+        AND binding.calendar_id = policy.calendar_id
+      WHERE policy.room_id = ${roomId}
+        AND policy.calendar_id = ${calendarId}
     `;
     if (!row) return Object.freeze({ roomId, calendarId, enabled: false });
     return readRoomPolicy(row);
   }
 
   async setRoomSubscriptionPolicy(
-    policy: Required<PrivateCalendarRoomSubscriptionPolicy>,
+    policy: NewPrivateCalendarRoomSubscriptionPolicy,
   ): Promise<PrivateCalendarRoomSubscriptionPolicy> {
     if (
       !isCanonicalMatrixRoomId(policy.roomId) ||
@@ -816,20 +918,53 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
     ) {
       throw new Error('Invalid room subscription policy');
     }
-    const [row] = await this.sql<RoomSubscriptionPolicyRow[]>`
-      INSERT INTO matrix_calendar_private_clients.room_subscription_policies (
-        room_id, calendar_id, enabled, updated_by, updated_at
-      ) VALUES (
-        ${policy.roomId}, ${policy.calendarId}, ${policy.enabled},
-        ${policy.updatedBy}, ${policy.updatedAt}
-      )
-      ON CONFLICT (room_id, calendar_id) DO UPDATE
-      SET enabled = EXCLUDED.enabled,
-          updated_by = EXCLUDED.updated_by,
-          updated_at = EXCLUDED.updated_at
-      RETURNING *
-    `;
-    return readRoomPolicy(row);
+    return this.sql.begin(async (transaction) => {
+      await transaction`SELECT pg_advisory_xact_lock(1464097347, 4)`;
+      const [current] = await transaction<RoomBindingGenerationRow[]>`
+        SELECT room_id, calendar_id, origin, generation::text AS generation
+        FROM matrix_calendar_private_clients.room_binding_generations
+        WHERE room_id = ${policy.roomId}
+        FOR UPDATE
+      `;
+      let generation = current?.generation;
+      if (!current || current.calendar_id !== policy.calendarId) {
+        // Startup reconciliation records every static binding, so a missing or
+        // different row means a dynamic binding seen for the first time, or a
+        // binding that changed under us. Either way start a new generation:
+        // that can only switch earlier opt-ins off, never on.
+        await transaction`
+          DELETE FROM matrix_calendar_private_clients.room_binding_generations
+          WHERE room_id = ${policy.roomId}
+            OR calendar_id = ${policy.calendarId}
+        `;
+        const [inserted] = await transaction<{ generation: string }[]>`
+          INSERT INTO matrix_calendar_private_clients.room_binding_generations (
+            room_id, calendar_id, origin, observed_at
+          ) VALUES (
+            ${policy.roomId}, ${policy.calendarId}, 'dynamic', ${policy.updatedAt}
+          )
+          RETURNING generation::text AS generation
+        `;
+        generation = inserted.generation;
+      }
+      const [row] = await transaction<RoomSubscriptionPolicyRow[]>`
+        INSERT INTO matrix_calendar_private_clients.room_subscription_policies (
+          room_id, calendar_id, enabled, updated_by, updated_at,
+          binding_generation
+        ) VALUES (
+          ${policy.roomId}, ${policy.calendarId}, ${policy.enabled},
+          ${policy.updatedBy}, ${policy.updatedAt}, ${generation}::bigint
+        )
+        ON CONFLICT (room_id, calendar_id) DO UPDATE
+        SET enabled = EXCLUDED.enabled,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = EXCLUDED.updated_at,
+            binding_generation = EXCLUDED.binding_generation
+        RETURNING room_id, calendar_id, enabled, updated_by, updated_at,
+          TRUE AS current_generation
+      `;
+      return readRoomPolicy(row);
+    });
   }
 }
 
@@ -877,6 +1012,10 @@ export class DisabledPrivateCalendarClientStore implements PrivateCalendarClient
   }
 
   async setAccountAliasState(): Promise<undefined> {
+    return undefined;
+  }
+
+  async reconcileStaticRoomBindings(): Promise<void> {
     return undefined;
   }
 
@@ -983,6 +1122,7 @@ function readRoomPolicy(
     !isCanonicalMatrixRoomId(row.room_id) ||
     !CALENDAR_ID_PATTERN.test(row.calendar_id) ||
     typeof row.enabled !== 'boolean' ||
+    typeof row.current_generation !== 'boolean' ||
     !isMatrixUserId(row.updated_by, true) ||
     !updatedAt
   ) {
@@ -991,7 +1131,8 @@ function readRoomPolicy(
   return Object.freeze({
     roomId: row.room_id,
     calendarId: row.calendar_id,
-    enabled: row.enabled,
+    // An opt-in from an earlier binding of this room never counts.
+    enabled: row.enabled && row.current_generation,
     updatedBy: row.updated_by,
     updatedAt,
   });
