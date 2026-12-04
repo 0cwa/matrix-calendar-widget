@@ -55,7 +55,8 @@ and choose **Add new calendars**. Calendar managers turn syncing on or off for
 their room in the same dialog; it is off by default. If the operator changes
 which calendar a room uses, syncing for that room turns off, even if the room
 later returns to its earlier calendar, until a calendar manager turns it on
-again.
+again. For a room whose calendar the operator set in configuration, syncing
+also turns off whenever the server restarts.
 
 Each connected app has its own account, which expires after 90 days.
 **Replace password** issues new details and stops the old ones. **Stop
@@ -74,6 +75,9 @@ following, using test accounts:
   revoking the account
 - sharing that stays off after a room is rebound and then bound back to its
   earlier calendar across gateway restarts, until a manager enables it again
+- sharing for a statically configured room that is off after every gateway
+  restart, including one with private clients disabled in between, while a
+  dynamically bound room keeps its setting
 - refused malformed and cross-account paths, and denial during a transient
   Matrix or database failure
 - one setup through a link and one manual setup in real calendar apps

@@ -195,10 +195,13 @@ export interface PrivateCalendarClientStore {
 
   /**
    * Record the static bindings this process runs with before it serves any
-   * request. A static room whose calendar changed, that disappeared, or that
-   * replaced a dynamic row gets a new, never-reused binding generation, which
-   * disables every opt-in stored under an earlier generation. Callers must
-   * treat a failure as fatal so no process runs with an unrecorded binding.
+   * request. Every static room gets a new, never-reused binding generation on
+   * each call, even when its binding is unchanged, because a run with private
+   * clients disabled may have moved it away and back without a record. That
+   * disables every static opt-in stored under an earlier generation. Static
+   * rooms that disappeared, and dynamic rows a static binding now claims, lose
+   * their generation. Callers must treat a failure as fatal so no process runs
+   * with an unrecorded binding.
    */
   reconcileStaticRoomBindings(
     bindings: readonly PrivateCalendarStaticRoomBinding[],

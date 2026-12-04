@@ -579,13 +579,43 @@ describeWithDatabase(
       await sql?.end({ timeout: 5 });
     });
 
-    it('keeps an opt-in across restarts with an unchanged binding', async () => {
+    it('keeps a static opt-in for the life of one process', async () => {
+      const store = await restart([{ roomId: roomA, calendarId: 'gen-x' }]);
+      await enable(store, roomA, 'gen-x');
+
+      expect(await enabled(store, roomA, 'gen-x')).toBe(true);
+      expect(
+        await enabled(
+          new PostgresPrivateCalendarClientStore(sql),
+          roomA,
+          'gen-x',
+        ),
+      ).toBe(true);
+    });
+
+    it('turns a static opt-in off at every restart, even with an unchanged binding', async () => {
+      // Between these two starts the gateway may have run with private clients
+      // disabled and A -> Y, which leaves no record in this store. Restarting
+      // with A -> X again must not revive the earlier opt-in.
       const config = [{ roomId: roomA, calendarId: 'gen-x' }];
       await enable(await restart(config), roomA, 'gen-x');
-      await restart(config);
       const reopened = await restart(config);
 
+      expect(await enabled(reopened, roomA, 'gen-x')).toBe(false);
+
+      await enable(reopened, roomA, 'gen-x');
       expect(await enabled(reopened, roomA, 'gen-x')).toBe(true);
+    });
+
+    it('keeps dynamic opt-ins across a restart that resets static ones', async () => {
+      const config = [{ roomId: roomA, calendarId: 'gen-x' }];
+      const store = await restart(config);
+      await enable(store, roomA, 'gen-x');
+      await enable(store, dynamicRoom, 'gen-dynamic');
+
+      const reopened = await restart(config);
+      expect(await enabled(reopened, roomA, 'gen-x')).toBe(false);
+      expect(await enabled(reopened, dynamicRoom, 'gen-dynamic')).toBe(true);
     });
 
     it('does not revive an opt-in when a room moves to another calendar and back', async () => {
@@ -647,7 +677,7 @@ describeWithDatabase(
     it('never reuses a generation for the same binding', async () => {
       const config = [{ roomId: roomA, calendarId: 'gen-x' }];
       const generations: string[] = [];
-      for (const bindings of [config, [], config]) {
+      for (const bindings of [config, config, [], config]) {
         await restart(bindings);
         const [row] = await sql<{ generation: string }[]>`
         SELECT generation::text AS generation
@@ -657,8 +687,9 @@ describeWithDatabase(
         if (row) generations.push(row.generation);
       }
 
-      expect(generations).toHaveLength(2);
+      expect(generations).toHaveLength(3);
       expect(BigInt(generations[1])).toBeGreaterThan(BigInt(generations[0]));
+      expect(BigInt(generations[2])).toBeGreaterThan(BigInt(generations[1]));
     });
 
     it('keeps dynamic opt-ins until a static binding claims the room', async () => {

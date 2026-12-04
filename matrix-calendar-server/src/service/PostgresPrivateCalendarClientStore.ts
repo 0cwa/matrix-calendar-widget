@@ -846,19 +846,20 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
         FROM matrix_calendar_private_clients.room_binding_generations
         FOR UPDATE
       `;
-      const kept = new Set<string>();
       const retired: string[] = [];
       for (const row of rows) {
+        // Every static row is retired, even when its binding is unchanged.
+        // The gateway may have run with private clients disabled since this
+        // row was written, and such a run records nothing, so the store
+        // cannot tell an unchanged binding from one that moved away and
+        // back. A static room therefore needs a fresh opt-in after every
+        // restart. Dynamic bindings are append-only. A dynamic row stays
+        // current only while no static binding claims its room or calendar.
         const keep =
-          row.origin === 'static'
-            ? configured.get(row.room_id) === row.calendar_id
-            : // Dynamic bindings are append-only. A dynamic row stays current
-              // only while no static binding claims its room or calendar.
-              row.origin === 'dynamic' &&
-              !configured.has(row.room_id) &&
-              !configuredCalendars.has(row.calendar_id);
-        if (keep) kept.add(row.room_id);
-        else retired.push(row.room_id);
+          row.origin === 'dynamic' &&
+          !configured.has(row.room_id) &&
+          !configuredCalendars.has(row.calendar_id);
+        if (!keep) retired.push(row.room_id);
       }
       if (retired.length > 0) {
         await transaction`
@@ -867,7 +868,6 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
         `;
       }
       for (const [roomId, calendarId] of configured) {
-        if (kept.has(roomId)) continue;
         await transaction`
           INSERT INTO matrix_calendar_private_clients.room_binding_generations (
             room_id, calendar_id, origin, observed_at
