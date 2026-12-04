@@ -688,7 +688,7 @@ export function CalendarPrivateClientDialog({
   );
 }
 
-function CredentialField({
+export function CredentialField({
   copied,
   copyLabel,
   label,

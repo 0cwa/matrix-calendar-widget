@@ -42,6 +42,7 @@ import { ConfigurationController } from './controller/ConfigurationController';
 import { GuestMemberController } from './controller/GuestMemberController';
 import { HealthCheckController } from './controller/HealthCheckController';
 import { MeetingController } from './controller/MeetingController';
+import { PrivateCalendarAccountController } from './controller/PrivateCalendarAccountController';
 import { PrivateCalendarClientController } from './controller/PrivateCalendarClientController';
 import { PublicCalendarFeedController } from './controller/PublicCalendarFeedController';
 import { PublicCalendarFeedPublicationController } from './controller/PublicCalendarFeedPublicationController';
@@ -96,6 +97,7 @@ import {
   PostgresPrivateCalendarClientStore,
 } from './service/PostgresPrivateCalendarClientStore';
 import { PostgresRoomCalendarBindingStore } from './service/PostgresRoomCalendarBindingStore';
+import { PrivateCalendarAccountService } from './service/private-client/PrivateCalendarAccountService';
 import { PrivateCalendarClientCallbackGateway } from './service/private-client/PrivateCalendarClientCallbackGateway';
 import { PrivateCalendarClientDavGateway } from './service/private-client/PrivateCalendarClientDavGateway';
 import { isPrivateCalendarClientDavPath } from './service/private-client/PrivateCalendarClientPath';
@@ -123,6 +125,7 @@ const appControllers = [
   PublicCalendarFeedController,
   PublicCalendarFeedPublicationController,
   PrivateCalendarClientController,
+  PrivateCalendarAccountController,
   CommandController,
   ConfigurationController,
   HealthCheckController,
@@ -266,6 +269,15 @@ const privateCalendarClientStoreFactory: FactoryProvider<
     const store = new PostgresPrivateCalendarClientStore(sql);
     try {
       await store.migrate();
+      // ADR049: give every static binding a new generation before serving
+      // anything. A run with private clients disabled records nothing, so an
+      // unchanged binding cannot be told from one that moved away and back;
+      // static rooms need a new opt-in after each start. Failing startup here
+      // keeps any process from running with a binding the store has not seen.
+      await store.reconcileStaticRoomBindings(
+        appConfig.room_calendar_bindings,
+        new Date(),
+      );
       return store;
     } catch (error) {
       await store.onApplicationShutdown();
@@ -711,6 +723,39 @@ const i18nFactory: FactoryProvider<void> = {
       ],
     },
     {
+      provide: PrivateCalendarAccountService,
+      useFactory: (
+        appConfig: IAppConfiguration,
+        authorizationFactory: MatrixCalendarAuthorizationFactory,
+        credentialProviderFactory: MatrixOpenIdCalDavCredentialProviderFactory,
+        roomCalendarCalDavAccess: RoomCalendarCalDavAccess,
+        bindingRegistry: RoomCalendarBindingRegistry,
+        store: PrivateCalendarClientStore,
+        matrixClient: MatrixClient,
+        nativeFetch: typeof fetch,
+      ) =>
+        new PrivateCalendarAccountService(
+          appConfig,
+          authorizationFactory,
+          credentialProviderFactory,
+          roomCalendarCalDavAccess,
+          bindingRegistry,
+          store,
+          matrixClient,
+          nativeFetch,
+        ),
+      inject: [
+        ModuleProviderToken.APP_CONFIGURATION,
+        MatrixCalendarAuthorizationFactory,
+        MatrixOpenIdCalDavCredentialProviderFactory,
+        ModuleProviderToken.ROOM_CALENDAR_CALDAV_ACCESS,
+        ModuleProviderToken.ROOM_CALENDAR_BINDING_REGISTRY,
+        ModuleProviderToken.PRIVATE_CALENDAR_CLIENT_STORE,
+        MatrixClient,
+        ModuleProviderToken.NATIVE_FETCH,
+      ],
+    },
+    {
       provide: PrivateCalendarClientService,
       useFactory: (
         appConfig: IAppConfiguration,
@@ -778,11 +823,19 @@ const i18nFactory: FactoryProvider<void> = {
         appConfig: IAppConfiguration,
         policy: PrivateCalendarClientPolicy,
         nativeFetch: typeof fetch,
-      ) => new PrivateCalendarClientDavGateway(appConfig, policy, nativeFetch),
+        accounts: PrivateCalendarAccountService,
+      ) =>
+        new PrivateCalendarClientDavGateway(
+          appConfig,
+          policy,
+          nativeFetch,
+          accounts,
+        ),
       inject: [
         ModuleProviderToken.APP_CONFIGURATION,
         PrivateCalendarClientPolicy,
         ModuleProviderToken.NATIVE_FETCH,
+        PrivateCalendarAccountService,
       ],
     },
     MatrixClientAdapter,

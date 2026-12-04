@@ -28,6 +28,8 @@ export interface IAppConfiguration {
   public_calendar_feed_signing_key?: Buffer;
   public_calendar_feed_enabled: boolean;
   private_calendar_clients_enabled?: boolean;
+  /** Separate gate for read-only multi-calendar accounts (ADR049). */
+  private_calendar_accounts_enabled?: boolean;
   private_calendar_client_origin?: string;
   private_calendar_client_database_url?: string;
   private_calendar_client_database_tls_mode?:

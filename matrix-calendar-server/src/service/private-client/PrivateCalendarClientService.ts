@@ -269,6 +269,7 @@ export class PrivateCalendarClientService {
         const active = await store.activate(appId, this.now());
         if (
           !active ||
+          !isSingleCalendarRecord(active) ||
           active.state !== 'active' ||
           active.mapState !== 'present'
         ) {
@@ -315,7 +316,9 @@ export class PrivateCalendarClientService {
       userContext.userId,
       this.now(),
     );
-    return Object.freeze(records.map(metadata));
+    return Object.freeze(
+      records.filter(isSingleCalendarRecord).map((record) => metadata(record)),
+    );
   }
 
   async revoke(
@@ -327,15 +330,19 @@ export class PrivateCalendarClientService {
     if (!PRIVATE_CALENDAR_CLIENT_APP_ID_PATTERN.test(appId))
       throw this.notFound();
     const store = this.requireStore();
-    const existing = await store.getByAppId(appId, this.now());
-    if (!existing) throw this.notFound();
+    const found = await store.getByAppId(appId, this.now());
+    // Multi-calendar accounts are managed by PrivateCalendarAccountService.
+    if (!found || !isSingleCalendarRecord(found)) throw this.notFound();
+    const existing = found;
     return this.withTargetLock(
       userContext.userId,
       existing.target,
       async () => {
         await this.authorizeRevocation(userContext, existing);
-        const revoked = await store.revoke(appId, this.now());
-        if (!revoked) throw this.notFound();
+        const revokedRecord = await store.revoke(appId, this.now());
+        if (!revokedRecord || !isSingleCalendarRecord(revokedRecord))
+          throw this.notFound();
+        const revoked = revokedRecord;
 
         try {
           const resolved = await this.resolveTarget(
@@ -366,14 +373,17 @@ export class PrivateCalendarClientService {
           // Revocation is already durable; unavailable owner cleanup leaves an
           // inert alias and a tombstone for later reconciliation.
         }
-        return metadata((await store.getByAppId(appId, this.now())) ?? revoked);
+        const latest = await store.getByAppId(appId, this.now());
+        return metadata(
+          latest && isSingleCalendarRecord(latest) ? latest : revoked,
+        );
       },
     );
   }
 
   private async authorizeRevocation(
     userContext: IUserContext,
-    record: PrivateCalendarClientRecord,
+    record: SingleCalendarRecord,
   ): Promise<void> {
     if (record.target.target === 'personal') {
       const user = parseMatrixUserId(userContext.userId);
@@ -596,9 +606,16 @@ export class PrivateCalendarClientService {
   }
 }
 
-function metadata(
+type SingleCalendarRecord = PrivateCalendarClientRecord &
+  Readonly<{ target: PrivateCalendarClientTarget }>;
+
+export function isSingleCalendarRecord(
   record: PrivateCalendarClientRecord,
-): PrivateCalendarClientMetadata {
+): record is SingleCalendarRecord {
+  return record.target.target !== 'account';
+}
+
+function metadata(record: SingleCalendarRecord): PrivateCalendarClientMetadata {
   return Object.freeze({
     appId: record.appId,
     target: record.target,
@@ -625,7 +642,7 @@ function isExpectedMap(
   );
 }
 
-function findUniqueMap(
+export function findUniqueMap(
   records: readonly RadicalePrivateClientMapRecord[],
   alias: string,
 ): RadicalePrivateClientMapRecord | undefined {
@@ -633,7 +650,7 @@ function findUniqueMap(
   return found.length === 1 ? found[0] : undefined;
 }
 
-function basicCredentialProvider(
+export function basicCredentialProvider(
   username: string,
   password: string,
 ): CalDavCredentialProvider {
@@ -647,13 +664,15 @@ function basicCredentialProvider(
   };
 }
 
-function parseMatrixUserId(value: string): { localpart: string } | undefined {
+export function parseMatrixUserId(
+  value: string,
+): { localpart: string } | undefined {
   if (!isMatrixUserId(value, true)) return undefined;
   const separator = value.indexOf(':', 1);
   return { localpart: value.slice(1, separator) };
 }
 
-function parseRadicaleBaseUrl(value: string): URL {
+export function parseRadicaleBaseUrl(value: string): URL {
   let url: URL;
   try {
     url = new URL(value);
@@ -680,7 +699,7 @@ function parseRadicaleBaseUrl(value: string): URL {
   return new URL(`${url.origin}/`);
 }
 
-function validatePersonalCollectionUrl(
+export function validatePersonalCollectionUrl(
   radicaleBase: URL,
   calendarId: string,
   userId: string,
@@ -697,7 +716,10 @@ function validatePersonalCollectionUrl(
   return calendar;
 }
 
-function parseCanonicalCollectionUrl(radicaleBase: URL, value: string): URL {
+export function parseCanonicalCollectionUrl(
+  radicaleBase: URL,
+  value: string,
+): URL {
   let url: URL;
   try {
     url = new URL(value);

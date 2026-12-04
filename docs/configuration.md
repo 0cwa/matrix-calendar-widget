@@ -195,14 +195,15 @@ gateway; keep Radicale and its native `/.sharing/` and `/.token/` endpoints
 private. The capability stays disabled unless explicitly enabled with all
 required settings:
 
-| Setting                                            | Requirement                                                                                                                                                    |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MATRIX_CALENDAR_PRIVATE_CLIENTS_ENABLED`          | Default `false`. Keep disabled until actual desktop-client, widget UI, combined public-feed, and deployment acceptance gates pass.                             |
-| `MATRIX_CALENDAR_PRIVATE_CLIENT_ORIGIN`            | Existing externally reachable HTTPS API origin routing the private root DAV path. Origin only: no path, query, or fragment.                                    |
-| `MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_URL`      | App-owned PostgreSQL URL for credential metadata and tombstones; separate schema from the reminder and binding stores. Never use Synapse's database.           |
-| `MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_TLS_MODE` | `verify-full` by default; `trusted-private-network` is only for an explicitly controlled isolated database network.                                            |
-| `MATRIX_CALENDAR_PRIVATE_CLIENT_EPOCH_KEY`         | Dedicated random 32-byte key encoded as 43 unpadded base64url characters. Keep it outside database backups and rotate it before opening ingress after restore. |
-| `MATRIX_CALENDAR_PRIVATE_CLIENT_CALLBACK_KEY`      | Separate random 32-byte callback HMAC key in the same encoding. Its bytes must differ from the private epoch key and configured public-feed signing key.       |
+| Setting                                            | Requirement                                                                                                                                                                                                                    |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `MATRIX_CALENDAR_PRIVATE_CLIENTS_ENABLED`          | Default `false`. Keep disabled until actual desktop-client, widget UI, combined public-feed, and deployment acceptance gates pass.                                                                                             |
+| `MATRIX_CALENDAR_PRIVATE_ACCOUNTS_ENABLED`         | Default `false`. Separate gate for read-only multi-calendar accounts ([ADR049](./adrs/adr049-private-multi-calendar-accounts.md)); requires the private-client settings below. Keep disabled until its acceptance checks pass. |
+| `MATRIX_CALENDAR_PRIVATE_CLIENT_ORIGIN`            | Existing externally reachable HTTPS API origin routing the private root DAV path. Origin only: no path, query, or fragment.                                                                                                    |
+| `MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_URL`      | App-owned PostgreSQL URL for credential metadata and tombstones; separate schema from the reminder and binding stores. Never use Synapse's database.                                                                           |
+| `MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_TLS_MODE` | `verify-full` by default; `trusted-private-network` is only for an explicitly controlled isolated database network.                                                                                                            |
+| `MATRIX_CALENDAR_PRIVATE_CLIENT_EPOCH_KEY`         | Dedicated random 32-byte key encoded as 43 unpadded base64url characters. Keep it outside database backups and rotate it before opening ingress after restore.                                                                 |
+| `MATRIX_CALENDAR_PRIVATE_CLIENT_CALLBACK_KEY`      | Separate random 32-byte callback HMAC key in the same encoding. Its bytes must differ from the private epoch key and configured public-feed signing key.                                                                       |
 
 Inject keys through deployment secret management. There are no key-file
 settings for private clients. Never place these keys, Matrix credentials, or

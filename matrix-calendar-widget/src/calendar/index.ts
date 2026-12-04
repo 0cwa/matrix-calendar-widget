@@ -15,6 +15,15 @@
  */
 
 export {
+  davx5SetupUri,
+  isCalendarAppAccountRepository,
+  type CalendarAppAccount,
+  type CalendarAppAccountOverview,
+  type CalendarAppAccountRepository,
+  type CalendarAppAccountSource,
+  type CreatedCalendarAppAccount,
+} from './CalendarAppAccountRepository';
+export {
   isCalendarDiagnosticsRepository,
   type CalendarDiagnosticCollection,
   type CalendarDiagnostics,

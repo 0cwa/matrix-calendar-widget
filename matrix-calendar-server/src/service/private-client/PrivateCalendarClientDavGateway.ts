@@ -15,8 +15,14 @@
  */
 
 import type { NextFunction, Request, Response } from 'express';
+import type { CalDavCredentialProvider } from '../../caldav/CalDavCredentialProvider';
 import type { IAppConfiguration } from '../../IAppConfiguration';
+import { PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN } from '../../model/IPrivateCalendarClientStore';
 import { assertVeventOnlyCalendar } from '../public-feed/PublicCalendarFeedIcs';
+import {
+  filterAccountDiscoveryMultistatus,
+  reportHrefsStayInAlias,
+} from './PrivateCalendarAccountDavXml';
 import { PRIVATE_CALENDAR_CLIENT_APP_ID_PATTERN } from './PrivateCalendarClientCredentials';
 import {
   PrivateCalendarClientDavMethod,
@@ -42,7 +48,22 @@ type PrivateDavTarget = Readonly<{
   appId: string;
   path: string;
   scope: PrivateCalendarClientDavScope;
+  /** Present for multi-calendar account aliases (`/<appId>/cal-<id>/`). */
+  accountAlias?: string;
 }>;
+
+/**
+ * Best-effort discovery hook: enroll newly eligible room calendars and accept
+ * pending maps using the verified credential of the current request.
+ */
+export interface PrivateCalendarAccountDiscoveryReconciler {
+  reconcileForDiscovery(
+    appId: string,
+    clientCredential: CalDavCredentialProvider,
+  ): Promise<void>;
+}
+
+const RECONCILE_TIMEOUT_MS = 10_000;
 
 type ReadBodyResult =
   | Readonly<{ kind: 'ok'; bytes: Buffer }>
@@ -65,6 +86,7 @@ export class PrivateCalendarClientDavGateway {
     private readonly fetchImpl: typeof fetch = globalThis.fetch.bind(
       globalThis,
     ),
+    private readonly accountReconciler?: PrivateCalendarAccountDiscoveryReconciler,
   ) {}
 
   use(request: Request, response: Response, next: NextFunction): void {
@@ -139,8 +161,17 @@ export class PrivateCalendarClientDavGateway {
         target.appId,
         davMethod,
         target.scope,
+        target.accountAlias,
       ))
     ) {
+      this.respondEmpty(response, 403);
+      return;
+    }
+    const account =
+      target.scope === 'principal' || target.accountAlias !== undefined
+        ? await this.policy.activeAccount(target.appId)
+        : undefined;
+    if (target.accountAlias !== undefined && !account) {
       this.respondEmpty(response, 403);
       return;
     }
@@ -164,6 +195,27 @@ export class PrivateCalendarClientDavGateway {
     ) {
       this.respondEmpty(response, 400);
       return;
+    }
+
+    if (
+      account &&
+      davMethod === 'REPORT' &&
+      target.accountAlias !== undefined &&
+      !reportHrefsStayInAlias(
+        incomingBody.bytes,
+        target.appId,
+        target.accountAlias,
+      )
+    ) {
+      this.respondEmpty(response, 403);
+      return;
+    }
+    const filterDiscovery =
+      account !== undefined &&
+      target.scope === 'principal' &&
+      davMethod === 'PROPFIND';
+    if (filterDiscovery && readSingleHeader(request, 'depth') === '1') {
+      await this.reconcileAccount(target.appId, authorization ?? '');
     }
 
     const upstreamUrl = new URL(rawTarget, radicaleBase);
@@ -245,7 +297,50 @@ export class PrivateCalendarClientDavGateway {
       this.respondEmpty(response, 502);
       return;
     }
+    if (filterDiscovery && upstream.status === 207) {
+      // Recheck after the upstream listing so the filter reflects current
+      // membership, binding and subscription policy for this request.
+      const allowed = await this.policy.discoverableAccountAliases(
+        target.appId,
+      );
+      const filtered = filterAccountDiscoveryMultistatus(
+        upstream.bytes,
+        target.appId,
+        allowed,
+      );
+      if (!filtered) {
+        this.respondEmpty(response, 502);
+        return;
+      }
+      this.respondUpstream(response, { ...upstream, bytes: filtered });
+      return;
+    }
     this.respondUpstream(response, upstream);
+  }
+
+  private async reconcileAccount(
+    appId: string,
+    authorization: string,
+  ): Promise<void> {
+    if (!this.accountReconciler || !authorization) return;
+    const credential: CalDavCredentialProvider = {
+      async getRequestHeaders() {
+        return { Authorization: authorization };
+      },
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.accountReconciler.reconcileForDiscovery(appId, credential),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, RECONCILE_TIMEOUT_MS);
+        }),
+      ]);
+    } catch {
+      // Discovery still answers with the currently accepted aliases.
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private async readRequestBody(
@@ -512,18 +607,20 @@ function parseDavTarget(rawTarget: string): PrivateDavTarget | undefined {
   if (segments.length === 2 && segments[1] === '') {
     return { appId, path: rawTarget, scope: 'principal' };
   }
-  if (
-    segments.length === 3 &&
-    segments[1] === 'calendar' &&
-    segments[2] === ''
-  ) {
-    return { appId, path: rawTarget, scope: 'collection' };
+  const collection = segments[1];
+  const accountAlias = PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN.test(
+    collection ?? '',
+  )
+    ? collection
+    : undefined;
+  if (collection !== 'calendar' && accountAlias === undefined) {
+    return undefined;
   }
-  if (
-    segments.length === 3 &&
-    segments[1] === 'calendar' &&
-    segments[2] !== ''
-  ) {
+  const aliasField = accountAlias === undefined ? {} : { accountAlias };
+  if (segments.length === 3 && segments[2] === '') {
+    return { appId, path: rawTarget, scope: 'collection', ...aliasField };
+  }
+  if (segments.length === 3 && segments[2] !== '') {
     try {
       const decoded = decodeURIComponent(segments[2]);
       if (
@@ -542,7 +639,7 @@ function parseDavTarget(rawTarget: string): PrivateDavTarget | undefined {
     } catch {
       return undefined;
     }
-    return { appId, path: rawTarget, scope: 'resource' };
+    return { appId, path: rawTarget, scope: 'resource', ...aliasField };
   }
   return undefined;
 }

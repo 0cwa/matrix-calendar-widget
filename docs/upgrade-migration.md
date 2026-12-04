@@ -69,10 +69,20 @@ coordinator requires a separate operator procedure for the second database.
 **Optional private-client PostgreSQL.** The independently gated private
 CalDAV-client store uses `MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_URL` and the
 `matrix_calendar_private_clients` schema. Its current source supports migration
-version 2. The server uses this store only when
+version 5. The server uses this store only when
 `MATRIX_CALENDAR_PRIVATE_CLIENTS_ENABLED=true` and the database URL is
 configured. Back up and record this schema separately when it uses a different
 database.
+
+Each account expires after 90 days. Keep the private-client epoch key outside
+database backups. After restoring this schema, rotate that key before opening
+private-client ingress; restored credentials must be reissued, and the isolated
+restore check in [ADR046](./adrs/adr046-private-caldav-clients.md) must pass
+first. Roll back the account feature by setting
+`MATRIX_CALENDAR_PRIVATE_ACCOUNTS_ENABLED=false` and restarting the
+gateway. This disables account operations while leaving canonical calendars
+and events unchanged. Re-enable only after the account store and Radicale map
+state have been checked together.
 
 **Public share tokens and signing key.** Public calendar feeds store native
 share metadata inside Radicale `/data`; the gateway's dedicated signing key

@@ -35,6 +35,32 @@ export type RadicalePrivateClientMapRecord = Readonly<{
 
 export type PrivateClientMapExpectation = 'pending' | 'accepted' | 'cleanup';
 
+/**
+ * Exact alias path and native permissions of one map. Single-calendar
+ * clients use `/<appId>/calendar/` with `rw`; multi-calendar accounts use
+ * `/<appId>/cal-<id>/` with read-only `r`.
+ */
+export type PrivateClientMapShape = Readonly<{
+  aliasPath: string;
+  permissions: 'r' | 'rw';
+}>;
+
+const ACCOUNT_ALIAS_PATTERN = /^cal-[a-f0-9]{24}$/u;
+
+export function singleClientMapShape(appId: string): PrivateClientMapShape {
+  return { aliasPath: clientAlias(appId), permissions: 'rw' };
+}
+
+export function accountAliasMapShape(
+  appId: string,
+  alias: string,
+): PrivateClientMapShape {
+  if (!APP_ID_PATTERN.test(appId) || !ACCOUNT_ALIAS_PATTERN.test(alias)) {
+    throw new RadicalePrivateClientMapError('invalid-response');
+  }
+  return { aliasPath: `/${appId}/${alias}/`, permissions: 'r' };
+}
+
 export class RadicalePrivateClientMapError extends Error {
   constructor(
     readonly code:
@@ -141,20 +167,110 @@ export class RadicalePrivateClientMapClient {
     }
   }
 
+  /**
+   * Make one authenticated request so Radicale creates the synthetic
+   * principal home (it does so only when Rights grants `W` on it), then
+   * require the home to exist.
+   */
+  async ensurePrincipalHome(
+    appId: string,
+    clientCredential: CalDavCredentialProvider,
+  ): Promise<void> {
+    if (!APP_ID_PATTERN.test(appId)) {
+      throw new RadicalePrivateClientMapError('invalid-response');
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      let response: Response;
+      try {
+        const headers = new Headers(await clientCredential.getRequestHeaders());
+        headers.set('Accept', 'application/xml');
+        headers.set('Content-Type', 'application/xml; charset=utf-8');
+        headers.set('Depth', '0');
+        response = await this.fetchImpl(new URL(`/${appId}/`, this.baseUrl), {
+          method: 'PROPFIND',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers,
+          body: '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+        });
+      } catch {
+        throw new RadicalePrivateClientMapError('unavailable');
+      }
+      const status = response.status;
+      await cancelResponse(response);
+      if (status >= 300 && status < 400) {
+        throw new RadicalePrivateClientMapError('redirected');
+      }
+      if (status === 401 || status === 403) {
+        throw new RadicalePrivateClientMapError('unauthorized');
+      }
+      if (status !== 207) {
+        throw new RadicalePrivateClientMapError('unavailable');
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /**
+   * Confirm with the app credential that an accepted alias resolves. Radicale
+   * resolves a map only when both owner and user enabled it.
+   */
+  async assertAliasReadable(
+    appId: string,
+    shape: PrivateClientMapShape,
+    clientCredential: CalDavCredentialProvider,
+  ): Promise<void> {
+    assertShape(appId, shape);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      let response: Response;
+      try {
+        const headers = new Headers(await clientCredential.getRequestHeaders());
+        headers.set('Accept', 'application/xml');
+        headers.set('Content-Type', 'application/xml; charset=utf-8');
+        headers.set('Depth', '0');
+        response = await this.fetchImpl(
+          new URL(shape.aliasPath, this.baseUrl),
+          {
+            method: 'PROPFIND',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers,
+            body: '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+          },
+        );
+      } catch {
+        throw new RadicalePrivateClientMapError('unavailable');
+      }
+      const status = response.status;
+      await cancelResponse(response);
+      if (status !== 207) {
+        throw new RadicalePrivateClientMapError('invalid-response');
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async createForClient(
     canonicalPath: string,
     appId: string,
     ownerCredential: CalDavCredentialProvider,
+    shape: PrivateClientMapShape = singleClientMapShape(appId),
   ): Promise<void> {
     assertCanonicalCollectionPath(canonicalPath);
-    const alias = clientAlias(appId);
+    assertShape(appId, shape);
     const response = await this.requestJson(
       '/.sharing/v1/map/create',
       {
         PathMapped: canonicalPath,
-        PathOrToken: alias,
+        PathOrToken: shape.aliasPath,
         User: appId,
-        Permissions: 'rw',
+        Permissions: shape.permissions,
         Conversion: 'none',
         Enabled: true,
         Hidden: false,
@@ -173,12 +289,13 @@ export class RadicalePrivateClientMapClient {
   async acceptForClient(
     appId: string,
     clientCredential: CalDavCredentialProvider,
+    shape: PrivateClientMapShape = singleClientMapShape(appId),
   ): Promise<void> {
-    const alias = clientAlias(appId);
+    assertShape(appId, shape);
     for (const action of ['enable', 'unhide'] as const) {
       const response = await this.requestJson(
         `/.sharing/v1/map/${action}`,
-        { PathOrToken: alias },
+        { PathOrToken: shape.aliasPath },
         clientCredential,
       );
       if (response.Status !== 'success') {
@@ -193,9 +310,12 @@ export class RadicalePrivateClientMapClient {
     appId: string,
     nativeOwner: string,
     ownerCredential: CalDavCredentialProvider,
+    shape: PrivateClientMapShape = singleClientMapShape(appId),
   ): Promise<void> {
     assertCanonicalCollectionPath(canonicalPath);
-    if (!isExactMap(record, canonicalPath, appId, nativeOwner, 'cleanup')) {
+    if (
+      !isExactMap(record, canonicalPath, appId, nativeOwner, 'cleanup', shape)
+    ) {
       throw new RadicalePrivateClientMapError('invalid-response');
     }
     const response = await this.requestJson(
@@ -303,13 +423,14 @@ export function isExactMap(
   appId: string,
   nativeOwner: string,
   expectation: PrivateClientMapExpectation,
+  shape: PrivateClientMapShape = singleClientMapShape(appId),
 ): boolean {
   const exactIdentity =
-    record.PathOrToken === clientAlias(appId) &&
+    record.PathOrToken === shape.aliasPath &&
     record.PathMapped === canonicalPath &&
     record.Owner === nativeOwner &&
     record.User === appId &&
-    record.Permissions === 'rw' &&
+    record.Permissions === shape.permissions &&
     record.Conversion === 'none';
   if (!exactIdentity) return false;
   if (expectation === 'cleanup') return true;
@@ -327,6 +448,23 @@ export function isExactMap(
     record.EnabledByUser === true &&
     record.HiddenByUser === false
   );
+}
+
+function assertShape(appId: string, shape: PrivateClientMapShape): void {
+  const single = shape.aliasPath === clientAlias(appId);
+  const segments = shape.aliasPath.split('/');
+  const account =
+    segments.length === 4 &&
+    segments[0] === '' &&
+    segments[1] === appId &&
+    ACCOUNT_ALIAS_PATTERN.test(segments[2]) &&
+    segments[3] === '';
+  if (
+    !(single && shape.permissions === 'rw') &&
+    !(account && shape.permissions === 'r')
+  ) {
+    throw new RadicalePrivateClientMapError('invalid-response');
+  }
 }
 
 function parseMapRecord(

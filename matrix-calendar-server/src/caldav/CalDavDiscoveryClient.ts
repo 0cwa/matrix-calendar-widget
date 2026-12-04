@@ -29,6 +29,8 @@ export type DiscoveredCalDavCalendar = {
   color?: string;
   components?: string[];
   readOnly?: boolean;
+  /** Resolved DAV:owner principal URL; absent for Radicale incoming shares. */
+  ownerUrl?: string;
 };
 
 export type CalDavDiscoveryResult = {
@@ -98,6 +100,7 @@ const CALENDARS_BODY = `<?xml version="1.0" encoding="utf-8" ?>
     <D:current-user-privilege-set/>
     <C:supported-calendar-component-set/>
     <A:calendar-color/>
+    <D:owner/>
   </D:prop>
 </D:propfind>`;
 
@@ -408,6 +411,15 @@ export class CalDavDiscoveryClient {
       }
 
       const calendarUrl = this.resolveScopedHref(href, calendarHomeUrl);
+      const ownerHref = textValue(asNode(properties.owner)?.href);
+      let ownerUrl: string | undefined;
+      if (ownerHref) {
+        try {
+          ownerUrl = this.resolveScopedHref(ownerHref, calendarHomeUrl);
+        } catch {
+          // An unusable owner is treated as unknown, never as the caller.
+        }
+      }
 
       return [
         {
@@ -418,6 +430,7 @@ export class CalDavDiscoveryClient {
           color: textValue(properties['calendar-color']),
           components,
           readOnly: readOnlyValue(properties['current-user-privilege-set']),
+          ...(ownerUrl ? { ownerUrl } : {}),
         },
       ];
     });
