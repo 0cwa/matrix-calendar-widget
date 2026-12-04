@@ -13,7 +13,7 @@ A probe of the pinned Radicale 3.8 runtime confirmed how native maps behave:
 
 - One app principal can hold several map aliases. Their canonical collections can belong to different owners. Depth-1 discovery of the principal home lists every accepted alias under a distinct URL.
 - Radicale lists accepted maps and resolves direct alias requests as the canonical owner. It checks only the map's own permission mask. It never asks the app principal's Rights whether that alias is still allowed. Native enumeration therefore includes aliases that current Matrix policy no longer allows.
-- `calendar-multiget` hrefs outside the resolved collection return per-href `404` responses.
+- `calendar-multiget` hrefs outside the resolved collection are left out of the `207` response. Radicale 3.8.0 returns no per-href `404` for them.
 - Creating a map requires the app principal to have `r` on the alias path. The app user must then enable and unhide the map before discovery shows it.
 
 ## Decision
