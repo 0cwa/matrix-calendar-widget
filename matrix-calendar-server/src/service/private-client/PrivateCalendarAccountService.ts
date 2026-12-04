@@ -421,6 +421,7 @@ export class PrivateCalendarAccountService implements PrivateCalendarAccountDisc
     }
     let alias = reservation.alias;
     if (alias.state === 'present') return;
+    await this.retireReplacedSources(appId, alias, source.ownerCredential);
     const shape = accountAliasMapShape(appId, alias.alias);
 
     if (alias.state === 'pending' || alias.state === 'removed') {
@@ -518,6 +519,57 @@ export class PrivateCalendarAccountService implements PrivateCalendarAccountDisc
     );
   }
 
+  /**
+   * Radicale permits only one map of a collection to a given user. When a
+   * room binding moves but keeps the same canonical path, remove the old
+   * source's map before creating the new source's fresh alias.
+   */
+  private async retireReplacedSources(
+    appId: string,
+    replacement: PrivateCalendarAccountAlias,
+    ownerCredential: CalDavCredentialProvider,
+  ): Promise<void> {
+    const store = this.requireStore();
+    const mapClient = this.requireMapClient();
+    const replaced = (await store.listAccountAliases(appId)).filter(
+      (candidate) =>
+        candidate.state !== 'removed' &&
+        candidate.alias !== replacement.alias &&
+        candidate.canonicalPath === replacement.canonicalPath &&
+        candidate.nativeOwner === replacement.nativeOwner &&
+        !sameAccountSource(candidate.source, replacement.source),
+    );
+    if (replaced.length === 0) return;
+
+    const maps = await mapClient.listForCollection(
+      replacement.canonicalPath,
+      ownerCredential,
+    );
+    for (const previous of replaced) {
+      const shape = accountAliasMapShape(previous.appId, previous.alias);
+      const matches = maps.filter((map) => map.PathOrToken === shape.aliasPath);
+      if (matches.length > 1) {
+        throw new RadicalePrivateClientMapError('invalid-response');
+      }
+      if (matches.length === 1) {
+        await mapClient.deleteExact(
+          matches[0],
+          previous.canonicalPath,
+          previous.appId,
+          previous.nativeOwner,
+          ownerCredential,
+          shape,
+        );
+      }
+      await store.setAccountAliasState(
+        previous.appId,
+        previous.alias,
+        ['pending', 'created', 'present'],
+        'removed',
+      );
+    }
+  }
+
   /** Owner credential that does not need a user proof: room sources only. */
   private async ownerCredentialFor(
     alias: PrivateCalendarAccountAlias,
@@ -560,12 +612,17 @@ export class PrivateCalendarAccountService implements PrivateCalendarAccountDisc
     appId: string,
     sources: readonly ResolvedSource[],
   ): Promise<readonly ResolvedSource[]> {
-    const present = new Set(
-      (await this.requireStore().listAccountAliases(appId))
-        .filter((alias) => alias.state === 'present')
-        .map((alias) => alias.canonicalPath),
+    const present = (
+      await this.requireStore().listAccountAliases(appId)
+    ).filter((alias) => alias.state === 'present');
+    return sources.filter((source) =>
+      present.some(
+        (alias) =>
+          sameAccountSource(alias.source, source.source) &&
+          alias.canonicalPath === source.canonicalPath &&
+          alias.nativeOwner === source.nativeOwner,
+      ),
     );
-    return sources.filter((source) => present.has(source.canonicalPath));
   }
 
   private async resolveSources(
@@ -975,6 +1032,18 @@ export class PrivateCalendarAccountService implements PrivateCalendarAccountDisc
       message: 'Calendar app accounts are not available',
     });
   }
+}
+
+function sameAccountSource(
+  left: PrivateCalendarAccountAlias['source'],
+  right: PrivateCalendarAccountAlias['source'],
+): boolean {
+  return (
+    left.target === right.target &&
+    left.calendarId === right.calendarId &&
+    (left.target === 'personal' ||
+      (right.target === 'room' && left.roomId === right.roomId))
+  );
 }
 
 function summary(source: ResolvedSource): PrivateCalendarAccountSourceSummary {

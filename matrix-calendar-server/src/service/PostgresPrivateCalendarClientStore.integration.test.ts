@@ -498,6 +498,40 @@ describeWithDatabase('PostgresPrivateCalendarClientStore integration', () => {
     expect(await reopened.listAccountAliases(accountAppId)).toEqual([
       expect.objectContaining({ alias: personal.alias, state: 'present' }),
     ]);
+    const roomA = {
+      appId: accountAppId,
+      alias: `cal-${'d'.repeat(24)}`,
+      source: {
+        target: 'room' as const,
+        roomId: accountRoomId,
+        calendarId: 'transferred-calendar',
+      },
+      canonicalPath: personal.canonicalPath,
+      nativeOwner: localpart,
+      createdAt: now,
+    };
+    const roomB = {
+      ...roomA,
+      alias: `cal-${'e'.repeat(24)}`,
+      source: {
+        ...roomA.source,
+        roomId: '!private-client-store-test-moved:example.test',
+      },
+    };
+    expect(await reopened.reserveAccountAlias(roomA)).toMatchObject({
+      kind: 'created',
+      alias: { alias: roomA.alias },
+    });
+    expect(
+      await reopened.reserveAccountAlias({
+        ...roomA,
+        alias: `cal-${'f'.repeat(24)}`,
+      }),
+    ).toMatchObject({ kind: 'exists', alias: { alias: roomA.alias } });
+    expect(await reopened.reserveAccountAlias(roomB)).toMatchObject({
+      kind: 'created',
+      alias: { alias: roomB.alias },
+    });
     expect(await reopened.revoke(accountAppId, now)).toMatchObject({
       state: 'revoked',
       target: { target: 'account' },

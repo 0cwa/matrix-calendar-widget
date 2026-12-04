@@ -18,6 +18,8 @@ import { XMLValidator } from 'fast-xml-parser';
 
 const HREF_PATTERN =
   /<(?:[A-Za-z_][\w.-]*:)?href(?:\s[^>]*)?>([^<]*)<\/(?:[A-Za-z_][\w.-]*:)?href\s*>/gu;
+const XML_TOKEN_PATTERN =
+  /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<((?:[A-Za-z_][\w.-]*:)?[A-Za-z_][\w.-]*)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?\s*(\/)?\s*>|<\/((?:[A-Za-z_][\w.-]*:)?[A-Za-z_][\w.-]*)\s*>/gu;
 // One start, end, or empty-element tag with optional quoted attributes.
 const TAG_PATTERN =
   /<(\/)?(?:([A-Za-z_][\w.-]*):)?([A-Za-z_][\w.-]*)((?:\s+[^\s=<>/"']+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/)?>/gu;
@@ -201,6 +203,10 @@ export function reportHrefsStayInAlias(
   }
   if (XMLValidator.validate(text) !== true) return false;
   if (/<!\[CDATA\[|<!DOCTYPE|<!ENTITY/iu.test(text)) return false;
+  const body = text.replace(XML_DECLARATION_PATTERN, (declaration) =>
+    ' '.repeat(declaration.length),
+  );
+  if (hasCommentOrProcessingInstructionInsideHref(body)) return false;
   const prefix = `/${appId}/${alias}/`;
   for (const match of text.matchAll(HREF_PATTERN)) {
     const path = hrefPath(match[1]);
@@ -209,6 +215,26 @@ export function reportHrefsStayInAlias(
     if (leaf.includes('/')) return false;
   }
   return true;
+}
+
+/** XML comments and PIs are valid XML but cannot contribute to a DAV href. */
+function hasCommentOrProcessingInstructionInsideHref(xml: string): boolean {
+  const stack: string[] = [];
+  for (const match of xml.matchAll(XML_TOKEN_PATTERN)) {
+    const token = match[0];
+    if (token.startsWith('<!--') || token.startsWith('<?')) {
+      if (stack.some((name) => name.split(':').at(-1) === 'href')) return true;
+      continue;
+    }
+    const opening = match[1];
+    const closing = match[3];
+    if (closing) {
+      if (stack.pop() !== closing) return true;
+    } else if (opening && match[2] !== '/') {
+      stack.push(opening);
+    }
+  }
+  return stack.length !== 0;
 }
 
 function hrefPath(rawHref: string): string | undefined {

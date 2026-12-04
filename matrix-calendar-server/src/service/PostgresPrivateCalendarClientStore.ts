@@ -265,6 +265,23 @@ const STORE_MIGRATIONS = [
         ADD COLUMN binding_generation bigint;
     `,
   },
+  {
+    // A room may be rebound to a different static room while its canonical
+    // collection path stays the same. Alias identity follows the source.
+    version: 5,
+    sql: `
+      ALTER TABLE matrix_calendar_private_clients.private_calendar_account_aliases
+        DROP CONSTRAINT IF EXISTS private_calendar_account_aliases_app_id_canonical_path_key;
+      CREATE UNIQUE INDEX private_calendar_account_aliases_personal_source_idx
+        ON matrix_calendar_private_clients.private_calendar_account_aliases
+          (app_id, calendar_id)
+        WHERE source_kind = 'personal';
+      CREATE UNIQUE INDEX private_calendar_account_aliases_room_source_idx
+        ON matrix_calendar_private_clients.private_calendar_account_aliases
+          (app_id, room_id, calendar_id)
+        WHERE source_kind = 'room';
+    `,
+  },
 ];
 
 const latestMigrationVersion = Math.max(
@@ -730,7 +747,9 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
         SELECT *
         FROM matrix_calendar_private_clients.private_calendar_account_aliases
         WHERE app_id = ${alias.appId}
-          AND canonical_path = ${alias.canonicalPath}
+          AND source_kind = ${alias.source.target}
+          AND calendar_id = ${alias.source.calendarId}
+          AND room_id IS NOT DISTINCT FROM ${roomId}
       `;
       if (existing) {
         const parsed = readAlias(existing);
@@ -738,6 +757,7 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
         // source even when the canonical path text repeats.
         if (
           !sameAccountSource(parsed.source, alias.source) ||
+          parsed.canonicalPath !== alias.canonicalPath ||
           parsed.nativeOwner !== alias.nativeOwner
         ) {
           return { kind: 'unavailable' };

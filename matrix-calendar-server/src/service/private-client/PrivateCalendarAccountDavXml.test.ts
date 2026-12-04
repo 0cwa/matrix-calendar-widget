@@ -213,6 +213,16 @@ describe('account REPORT href scope', () => {
     expect(reportHrefsStayInAlias(Buffer.alloc(0), APP_ID, KEEP)).toBe(true);
   });
 
+  it.each([
+    `/${APP_ID}/${KEEP}/one.ics<!-- comment -->`,
+    `/${APP_ID}/${KEEP}/one.ics<?target instruction?>`,
+  ])(
+    'rejects comments and processing instructions inside href text',
+    (href) => {
+      expect(reportHrefsStayInAlias(multiget(href), APP_ID, KEEP)).toBe(false);
+    },
+  );
+
   it('rejects cross-alias, canonical, nested and traversal hrefs', () => {
     for (const href of [
       `/${APP_ID}/${DROP}/one.ics`,

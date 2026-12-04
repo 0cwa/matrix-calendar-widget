@@ -216,9 +216,21 @@ class MemoryStore implements Partial<PrivateCalendarClientStore> {
     const existing = this.aliases.find(
       (candidate) =>
         candidate.appId === alias.appId &&
-        candidate.canonicalPath === alias.canonicalPath,
+        candidate.source.target === alias.source.target &&
+        candidate.source.calendarId === alias.source.calendarId &&
+        (candidate.source.target === 'personal' ||
+          (alias.source.target === 'room' &&
+            candidate.source.roomId === alias.source.roomId)),
     );
-    if (existing) return { kind: 'exists' as const, alias: existing };
+    if (existing) {
+      if (
+        existing.canonicalPath !== alias.canonicalPath ||
+        existing.nativeOwner !== alias.nativeOwner
+      ) {
+        return { kind: 'unavailable' as const };
+      }
+      return { kind: 'exists' as const, alias: existing };
+    }
     const created = { ...alias, state: 'pending' as const };
     this.aliases.push(created);
     return { kind: 'created' as const, alias: created };
@@ -271,6 +283,7 @@ describe('read-only multi-calendar account provisioning', () => {
   let appConfig: IAppConfiguration;
   let service: PrivateCalendarAccountService;
   let randomCounter: number;
+  let bindings: { roomId: string; calendarId: string }[];
 
   beforeEach(() => {
     radicale = new FakeRadicale();
@@ -319,7 +332,7 @@ describe('read-only multi-calendar account provisioning', () => {
       private_calendar_client_epoch_key: Buffer.alloc(32, 1),
       private_calendar_client_callback_key: Buffer.alloc(32, 2),
     } as IAppConfiguration;
-    const bindings = [
+    bindings = [
       { roomId: ORG, calendarId: 'all-members' },
       { roomId: DESIGN, calendarId: 'design' },
       { roomId: EVENTS, calendarId: 'events' },
@@ -408,6 +421,9 @@ describe('read-only multi-calendar account provisioning', () => {
       '/calendarbot/all-members/',
       '/calendarbot/design/',
     ]);
+    expect(
+      radicale.requests.some((request) => /^(?:PUT|DELETE) /u.test(request)),
+    ).toBe(false);
     for (const map of radicale.maps) {
       expect(map.Permissions).toBe('r');
       expect(map.User).toBe(created.username);
@@ -417,6 +433,9 @@ describe('read-only multi-calendar account provisioning', () => {
     const aliases = await store.listAccountAliases(created.username);
     expect(new Set(aliases.map((alias) => alias.alias)).size).toBe(3);
     expect(aliases.every((alias) => alias.state === 'present')).toBe(true);
+    expect(
+      radicale.maps.filter((map) => map.PathMapped === '/calendarbot/design/'),
+    ).toHaveLength(1);
     // The secret is never stored.
     expect(JSON.stringify([...store.records.values()])).not.toContain(
       created.secret,
@@ -456,6 +475,94 @@ describe('read-only multi-calendar account provisioning', () => {
         alias.source.target === 'room' && alias.source.roomId === EVENTS,
     );
     expect(events?.state).toBe('present');
+  });
+
+  it('creates a new alias when the same calendar moves to another static room', async () => {
+    const created = await service.create(userContext, proof, ORG);
+    bindings = [
+      { roomId: ORG, calendarId: 'all-members' },
+      { roomId: EVENTS, calendarId: 'design' },
+    ];
+    store.policies.set(`${EVENTS}/design`, true);
+
+    await service.reconcileForDiscovery(
+      created.username,
+      basic(created.username, created.secret),
+    );
+
+    const aliases = (await store.listAccountAliases(created.username)).filter(
+      (alias) => alias.canonicalPath === '/calendarbot/design/',
+    );
+    expect(aliases).toHaveLength(2);
+    expect(new Set(aliases.map((alias) => alias.alias)).size).toBe(2);
+    expect(
+      aliases
+        .map((alias) =>
+          alias.source.target === 'room' ? alias.source.roomId : undefined,
+        )
+        .sort(),
+    ).toEqual([DESIGN, EVENTS].sort());
+    expect(
+      aliases.find(
+        (alias) =>
+          alias.source.target === 'room' && alias.source.roomId === DESIGN,
+      )?.state,
+    ).toBe('removed');
+    expect(
+      aliases.find(
+        (alias) =>
+          alias.source.target === 'room' && alias.source.roomId === EVENTS,
+      )?.state,
+    ).toBe('present');
+    expect(
+      radicale.maps.filter((map) => map.PathMapped === '/calendarbot/design/'),
+    ).toHaveLength(1);
+  });
+
+  it('does not report a transferred room source through its predecessor alias', async () => {
+    const appId = `mcwpc~${'02'.repeat(24)}`;
+    const oldAlias = `cal-${'b'.repeat(24)}`;
+    store.aliases.push({
+      appId,
+      alias: oldAlias,
+      source: { target: 'room', roomId: DESIGN, calendarId: 'design' },
+      canonicalPath: '/calendarbot/design/',
+      nativeOwner: 'calendarbot',
+      state: 'present',
+      createdAt: NOW,
+    });
+    radicale.maps.push({
+      PathOrToken: `/${appId}/${oldAlias}/`,
+      PathMapped: '/calendarbot/design/',
+      Owner: 'calendarbot',
+      User: appId,
+      Permissions: 'r',
+      Conversion: 'none',
+      EnabledByOwner: true,
+      EnabledByUser: true,
+      HiddenByOwner: false,
+      HiddenByUser: false,
+    });
+    bindings = [
+      { roomId: ORG, calendarId: 'all-members' },
+      { roomId: EVENTS, calendarId: 'design' },
+    ];
+    store.policies.set(`${EVENTS}/design`, true);
+
+    const created = await service.create(userContext, proof, ORG);
+
+    expect(created.username).toBe(appId);
+    expect(created.sources).toContainEqual({
+      target: 'room',
+      name: 'Events team',
+      roomId: EVENTS,
+    });
+    expect(created.sources).not.toContainEqual(
+      expect.objectContaining({ roomId: DESIGN }),
+    );
+    expect(store.aliases.find((alias) => alias.alias === oldAlias)?.state).toBe(
+      'removed',
+    );
   });
 
   it('attaches a new personal calendar on refresh and accepts it on discovery', async () => {
