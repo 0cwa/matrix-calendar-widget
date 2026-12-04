@@ -26,15 +26,14 @@ import {
   SABLE_CALENDAR_EVENTS_EVENT,
   SABLE_CALENDAR_ROOM_TYPE,
   SableCalendarMirrorError,
-  sableMirrorTransactionId,
   type SableCalendarMirrorPair,
   type SableCalendarMirrorPort,
   type SableCalendarMirrorRecord,
 } from './SableCalendarMirror';
 
 const pair: SableCalendarMirrorPair = {
-  sourceRoomId: '!source:example.org',
   destinationRoomId: '!sable:example.org',
+  sourceRoomId: '!sable:example.org',
 };
 
 function event(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
@@ -54,12 +53,21 @@ function event(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
 
 type TestPort = SableCalendarMirrorPort & {
   records: Map<string, SableCalendarMirrorRecord>;
-  published: Array<{ uid: string; event: unknown; txn: string }>;
+  published: Array<{
+    uid: string;
+    event: unknown;
+    txn: string;
+    marker: string;
+    eventId?: string;
+  }>;
   redacted: string[];
   snapshot: { authoritative: boolean; events: readonly CalendarEvent[] };
   rooms: Awaited<ReturnType<SableCalendarMirrorPort['inspectRooms']>>;
   failSave: boolean;
+  failSaveAt: number;
+  saveCalls: number;
   failRedact: boolean;
+  failPublishAfterAccept: boolean;
   transactionEvents: Map<string, string>;
 };
 
@@ -67,7 +75,13 @@ function createPort(): TestPort {
   const port = {} as TestPort;
   Object.assign(port, {
     records: new Map<string, SableCalendarMirrorRecord>(),
-    published: [] as Array<{ uid: string; event: unknown; txn: string }>,
+    published: [] as Array<{
+      uid: string;
+      event: unknown;
+      txn: string;
+      marker: string;
+      eventId?: string;
+    }>,
     redacted: [] as string[],
     snapshot: { authoritative: true, events: [event()] },
     rooms: {
@@ -79,10 +93,22 @@ function createPort(): TestPort {
       sourceAudience: ['@alice:example.org', '@bot:example.org'],
       destinationAudience: ['@alice:example.org', '@bot:example.org'],
       sourceCalendarBindingExists: true,
+      sameRoom: true,
+      destinationHistoryVisibility: 'joined',
+      botIsSteward: true,
+      safeForOwnedCleanup: true,
     },
     failSave: false,
+    failSaveAt: -1,
+    saveCalls: 0,
     failRedact: false,
+    failPublishAfterAccept: false,
     transactionEvents: new Map<string, string>(),
+    withRoomLock: jest.fn(async (_pair, action) => action()),
+    findPublishedEvent: jest.fn(async (_pair, marker) => {
+      const match = port.published.find((item) => item.marker === marker);
+      return match?.eventId;
+    }),
     inspectRooms: jest.fn(async () => port.rooms),
     readCanonicalSource: jest.fn(async () => port.snapshot),
     listOwnedProjections: jest.fn(async () =>
@@ -92,12 +118,31 @@ function createPort(): TestPort {
           record.destinationRoomId === pair.destinationRoomId,
       ),
     ),
-    publish: jest.fn(async (_pair, uid, projection, txn) => {
-      port.published.push({ uid, event: projection.event, txn });
+    publish: jest.fn(async (_pair, uid, projection, txn, marker) => {
       const previous = port.transactionEvents.get(txn);
-      if (previous) return previous;
+      if (previous) {
+        port.published.push({
+          uid,
+          event: projection.event,
+          txn,
+          marker,
+          eventId: previous,
+        });
+        return previous;
+      }
       const eventId = `$owned-${port.transactionEvents.size + 1}`;
+      port.published.push({
+        uid,
+        event: projection.event,
+        txn,
+        marker,
+        eventId,
+      });
       port.transactionEvents.set(txn, eventId);
+      if (port.failPublishAfterAccept) {
+        port.failPublishAfterAccept = false;
+        throw new Error('Matrix response lost');
+      }
       return eventId;
     }),
     redactOwnedEvent: jest.fn(async (_pair, eventId, _transactionId) => {
@@ -105,7 +150,9 @@ function createPort(): TestPort {
       port.redacted.push(eventId);
     }),
     save: jest.fn(async (record) => {
+      port.saveCalls += 1;
       if (port.failSave) throw new Error('save failed');
+      if (port.saveCalls === port.failSaveAt) throw new Error('save failed');
       port.records.set(record.uid, record);
     }),
   });
@@ -177,18 +224,12 @@ describe('Sable calendar mirror', () => {
     ).toEqual({ kind: 'hold', reason: 'timezone' });
   });
 
-  it('publishes a create with the Commet event type and a stable transaction id', async () => {
+  it('publishes a create with the Commet event type and a fresh transaction id', async () => {
     const port = createPort();
     await runSableCalendarMirrorOnce(pair, port);
     expect(port.published).toHaveLength(1);
     expect(port.published[0].event).toMatchObject({ uid: 'event-uid' });
-    expect(port.published[0].txn).toBe(
-      sableMirrorTransactionId(
-        pair,
-        'event-uid',
-        port.records.get('event-uid')!.revision,
-      ),
-    );
+    expect(port.published[0].txn).toMatch(/^sable-calendar-[0-9a-f-]{36}$/u);
     expect(SABLE_CALENDAR_EVENTS_EVENT).toBe('chat.commet.calendar_events');
     expect(SABLE_CALENDAR_EVENT_FORMAT).toBe(
       'chat.commet.calendar.event.rfc8984',
@@ -217,6 +258,7 @@ describe('Sable calendar mirror', () => {
     };
     await runSableCalendarMirrorOnce(pair, port);
     expect(port.published).toHaveLength(2);
+    expect(port.published[1].txn).not.toBe(port.published[0].txn);
     expect(port.redacted).toEqual(['$owned-1']);
     expect(port.records.get('event-uid')?.currentEventId).toBe('$owned-2');
   });
@@ -239,21 +281,54 @@ describe('Sable calendar mirror', () => {
     expect(port.redacted).toEqual(['$owned-1']);
   });
 
-  it('reuses the same Matrix transaction ID after publish succeeds but checkpoint save fails', async () => {
+  it('recovers an accepted publication from its marker after the response is lost', async () => {
     const port = createPort();
-    port.failSave = true;
+    port.failPublishAfterAccept = true;
+    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+      'Matrix response lost',
+    );
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.published).toHaveLength(1);
+    expect(port.records.get('event-uid')?.currentEventId).toBe('$owned-1');
+  });
+
+  it('recovers an accepted publication when its follow-up checkpoint fails', async () => {
+    const port = createPort();
+    port.failSaveAt = 2;
     await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
       'save failed',
     );
-    const firstTransactionId = port.published[0].txn;
-    port.failSave = false;
+    port.failSaveAt = -1;
     await runSableCalendarMirrorOnce(pair, port);
-    expect(port.published.map(({ txn }) => txn)).toEqual([
-      firstTransactionId,
-      firstTransactionId,
-    ]);
+    expect(port.published).toHaveLength(1);
     expect(port.records.get('event-uid')?.currentEventId).toBe('$owned-1');
   });
+
+  it.each([
+    ['changed', [event({ title: 'Changed' })]],
+    ['cancelled', [event({ status: 'cancelled' })]],
+    ['absent or private', []],
+  ])(
+    'does not replay a pending old payload after source becomes %s',
+    async (_label, events) => {
+      const port = createPort();
+      port.failPublishAfterAccept = true;
+      await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+        'Matrix response lost',
+      );
+      port.snapshot = { authoritative: true, events };
+      await runSableCalendarMirrorOnce(pair, port);
+      expect(port.published).toHaveLength(
+        events.length && events[0].title !== 'Team meeting' ? 2 : 1,
+      );
+      if (port.published[1]) {
+        expect(port.published[1].event).not.toMatchObject({
+          title: 'Team meeting',
+        });
+      }
+      expect(port.redacted).toContain('$owned-1');
+    },
+  );
 
   it('cancels only owned events after a complete source observation', async () => {
     const port = createPort();
@@ -282,7 +357,6 @@ describe('Sable calendar mirror', () => {
     ['missing send access', { destinationCanSendCalendarEvents: false }],
     ['missing redaction access', { destinationCanRedactOwnEvents: false }],
     ['personal source', { sourceCalendarBindingExists: false }],
-    ['unauthorized member', { destinationAudience: ['@outsider:example.org'] }],
   ])('rejects an ineligible destination: %s', async (_label, change) => {
     const port = createPort();
     Object.assign(port.rooms, change);
@@ -290,6 +364,45 @@ describe('Sable calendar mirror', () => {
       'ineligible',
     );
     expect(port.readCanonicalSource).not.toHaveBeenCalled();
+    expect(port.published).toEqual([]);
+  });
+
+  it('rejects cross-room projection despite a subset audience snapshot', async () => {
+    const port = createPort();
+    port.rooms.sameRoom = false;
+    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+      'ineligible',
+    );
+    expect(port.readCanonicalSource).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['shared history', { destinationHistoryVisibility: 'shared' }],
+    ['ordinary power', { botIsSteward: false }],
+  ])('rejects dispatch without %s', async (_label, change) => {
+    const port = createPort();
+    Object.assign(port.rooms, change);
+    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+      'ineligible',
+    );
+    expect(port.readCanonicalSource).not.toHaveBeenCalled();
+  });
+
+  it('cleans checkpoint-owned events when source binding is unavailable but room authority remains safe', async () => {
+    const port = createPort();
+    await runSableCalendarMirrorOnce(pair, port);
+    port.rooms.sourceCalendarBindingExists = false;
+    port.snapshot = { authoritative: false, events: [] };
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.redacted).toEqual(['$owned-1']);
+    expect(port.readCanonicalSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips reconciliation when another replica holds the PostgreSQL room lock', async () => {
+    const port = createPort();
+    port.withRoomLock = jest.fn(async () => undefined);
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.inspectRooms).not.toHaveBeenCalled();
     expect(port.published).toEqual([]);
   });
 

@@ -60,7 +60,7 @@ describe('SableCalendarMirrorPoller', () => {
   it('runs configured pairs sequentially on its bounded interval', async () => {
     jest.useFakeTimers();
     const pair = {
-      sourceRoomId: '!source:example.org',
+      sourceRoomId: '!dest:example.org',
       destinationRoomId: '!dest:example.org',
     };
     const port = {
@@ -68,12 +68,18 @@ describe('SableCalendarMirrorPoller', () => {
         destinationRoomType: 'chat.commet.calendar',
         destinationJoinRule: 'invite',
         destinationVisibility: 'private',
+        destinationHistoryVisibility: 'joined',
         destinationCanSendCalendarEvents: true,
         destinationCanRedactOwnEvents: true,
         sourceAudience: ['@bot:example.org'],
         destinationAudience: ['@bot:example.org'],
         sourceCalendarBindingExists: true,
+        sameRoom: true,
+        botIsSteward: true,
+        safeForOwnedCleanup: true,
       })),
+      withRoomLock: jest.fn(async (_pair, action) => action()),
+      findPublishedEvent: jest.fn(async () => undefined),
       readCanonicalSource: jest.fn(async () => ({
         authoritative: true,
         events: [],

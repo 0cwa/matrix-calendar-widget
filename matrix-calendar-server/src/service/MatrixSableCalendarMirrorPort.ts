@@ -23,13 +23,12 @@ import type { PostgresSableCalendarMirrorStore } from './PostgresSableCalendarMi
 import { RoomCalendarCalDavAccess } from './RoomCalendarCalDavAccess';
 import {
   containsPrivateSableSourceEvent,
-  createSableCalendarIndexContent,
   createSableCalendarTimelineContent,
   isEligibleSableCalendarMirrorRooms,
   SABLE_CALENDAR_CREATE_EVENT,
   SABLE_CALENDAR_EVENTS_EVENT,
+  SABLE_CALENDAR_ROOM_TYPE,
   SABLE_CALENDARS_STATE_EVENT,
-  sableMirrorTransactionId,
   type SableCalendarMirrorPair,
   type SableCalendarMirrorPort,
   type SableCalendarMirrorRecord,
@@ -60,7 +59,8 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
 
   async inspectRooms(pair: SableCalendarMirrorPair, signal?: AbortSignal) {
     assertNotAborted(signal);
-    let binding;
+    let binding:
+      Awaited<ReturnType<RoomCalendarBindingRegistry['resolve']>> | undefined;
     try {
       binding = await this.bindings.resolve(
         pair.sourceRoomId,
@@ -69,13 +69,14 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
       );
     } catch {
       assertNotAborted(signal);
-      return deniedRooms();
+      binding = undefined;
     }
     const sender = await this.matrix.getUserId();
     const [
       create,
       joinRule,
       visibility,
+      historyVisibility,
       sourceAudience,
       destinationAudience,
       levels,
@@ -92,6 +93,11 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
         '',
       ),
       this.matrix.getDirectoryVisibility(pair.destinationRoomId),
+      optionalState(
+        this.matrix,
+        pair.destinationRoomId,
+        'm.room.history_visibility',
+      ),
       this.matrix.getJoinedRoomMembers(pair.sourceRoomId),
       this.matrix.getJoinedRoomMembers(pair.destinationRoomId),
       this.getPowerLevels(pair.destinationRoomId),
@@ -115,28 +121,63 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
       levels.events_default,
     );
     const redactThreshold = effectivePower(levels.redact, undefined);
-    const canSend = senderPower >= eventThreshold;
+    const createThreshold = effectivePower(
+      levels.events?.[SABLE_CALENDAR_CREATE_EVENT],
+      levels.events_default,
+    );
+    const indexThreshold = effectivePower(
+      levels.events?.[SABLE_CALENDARS_STATE_EVENT],
+      levels.state_default,
+    );
+    const stewardThreshold = Math.max(
+      50,
+      eventThreshold,
+      redactThreshold,
+      createThreshold,
+      indexThreshold,
+    );
+    const botIsSteward = senderPower >= stewardThreshold;
+    const canSend =
+      botIsSteward &&
+      eventThreshold >= 50 &&
+      createThreshold >= 50 &&
+      indexThreshold >= 50;
     const canRedactOwn =
-      destinationAudience.includes(sender) && senderPower >= redactThreshold;
+      destinationAudience.includes(sender) &&
+      senderPower >= redactThreshold &&
+      redactThreshold >= 50;
     const eligible = {
       destinationRoomType: create.type,
       destinationJoinRule: joinRule.join_rule,
       destinationVisibility: visibility,
+      destinationHistoryVisibility:
+        isRecord(historyVisibility) &&
+        typeof historyVisibility.history_visibility === 'string'
+          ? historyVisibility.history_visibility
+          : undefined,
       destinationCanSendCalendarEvents: canSend && encryption === undefined,
       destinationCanRedactOwnEvents: canRedactOwn,
       sourceAudience,
       destinationAudience,
       sourceCalendarBindingExists:
-        binding.roomId === pair.sourceRoomId && sourceAudience.includes(sender),
+        binding?.roomId === pair.sourceRoomId &&
+        sourceAudience.includes(sender),
+      sameRoom: pair.sourceRoomId === pair.destinationRoomId,
+      botIsSteward,
+      safeForOwnedCleanup:
+        pair.sourceRoomId === pair.destinationRoomId &&
+        create.type === SABLE_CALENDAR_ROOM_TYPE &&
+        joinRule.join_rule === 'invite' &&
+        visibility === 'private' &&
+        canRedactOwn,
     };
     if (isEligibleSableCalendarMirrorRooms(eligible)) {
-      await this.ensureAnchor(
-        pair,
-        senderPower,
-        effectivePower(levels.state_default, 50),
-        eventThreshold,
-        signal,
-      );
+      try {
+        await this.ensureAnchor(pair, signal);
+      } catch {
+        assertNotAborted(signal);
+        return { ...eligible, destinationCanSendCalendarEvents: false };
+      }
     }
     return eligible;
   }
@@ -210,6 +251,7 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
     _uid: string,
     projection: import('./SableCalendarMirror').SableCalendarEventProjection,
     transactionId: string,
+    marker: string,
     signal?: AbortSignal,
   ): Promise<string> {
     assertNotAborted(signal);
@@ -220,7 +262,7 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
       'PUT',
       path,
       null,
-      createSableCalendarTimelineContent(anchor, projection.event),
+      createSableCalendarTimelineContent(anchor, projection.event, marker),
     );
     assertNotAborted(signal);
     if (
@@ -255,11 +297,49 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
     assertNotAborted(signal);
   }
 
+  async findPublishedEvent(
+    pair: SableCalendarMirrorPair,
+    marker: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const sender = await this.matrix.getUserId();
+    let from: string | undefined;
+    for (let page = 0; page < 3; page += 1) {
+      assertNotAborted(signal);
+      const query = new URLSearchParams({ dir: 'b', limit: '100' });
+      if (from) query.set('from', from);
+      const path = `/_matrix/client/v3/rooms/${encodeURIComponent(pair.destinationRoomId)}/messages?${query}`;
+      const result: unknown = await this.matrix.doRequest('GET', path);
+      if (!isRecord(result) || !Array.isArray(result.chunk)) return undefined;
+      for (const candidate of result.chunk) {
+        if (
+          isRecord(candidate) &&
+          typeof candidate.event_id === 'string' &&
+          candidate.type === SABLE_CALENDAR_EVENTS_EVENT &&
+          candidate.sender === sender &&
+          candidate.room_id === pair.destinationRoomId &&
+          isRecord(candidate.content) &&
+          isRecord(
+            candidate.content['org.matrix-calendar-widget.sable_mirror'],
+          ) &&
+          candidate.content['org.matrix-calendar-widget.sable_mirror']
+            .marker === marker
+        )
+          return candidate.event_id;
+      }
+      if (typeof result.end !== 'string' || result.end === from)
+        return undefined;
+      from = result.end;
+    }
+    return undefined;
+  }
+
+  withRoomLock<T>(pair: SableCalendarMirrorPair, action: () => Promise<T>) {
+    return this.store.withRoomLock(pair, action);
+  }
+
   private async ensureAnchor(
     pair: SableCalendarMirrorPair,
-    senderPower: number,
-    stateThreshold: number,
-    eventThreshold: number,
     signal?: AbortSignal,
   ): Promise<void> {
     assertNotAborted(signal);
@@ -292,26 +372,11 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
       this.anchors.set(pairKey(pair), anchorId);
       return;
     }
-    if (current !== undefined) {
-      throw new Error('Sable calendar index is malformed');
-    }
-    // Provisioning writes room state and is restricted to room stewards.
-    if (senderPower < Math.max(50, stateThreshold, eventThreshold))
-      throw new Error('Sable calendar provisioning requires a steward');
-    const txn = sableMirrorTransactionId(pair, 'anchor', 'v1');
-    const path = `/_matrix/client/v3/rooms/${encodeURIComponent(pair.destinationRoomId)}/send/${encodeURIComponent(SABLE_CALENDAR_CREATE_EVENT)}/${encodeURIComponent(txn)}`;
-    const result = await this.matrix.doRequest('PUT', path, null, {});
-    assertNotAborted(signal);
-    if (!isRecord(result) || typeof result.event_id !== 'string')
-      throw new Error('Sable calendar anchor creation failed');
-    await this.matrix.sendStateEvent(
-      pair.destinationRoomId,
-      SABLE_CALENDARS_STATE_EVENT,
-      '',
-      createSableCalendarIndexContent(result.event_id),
+    throw new Error(
+      current === undefined
+        ? 'Sable calendar anchor is missing'
+        : 'Sable calendar index is malformed',
     );
-    assertNotAborted(signal);
-    this.anchors.set(pairKey(pair), result.event_id);
   }
 
   private async getPowerLevels(
@@ -341,6 +406,9 @@ function deniedRooms() {
     sourceAudience: [],
     destinationAudience: [],
     sourceCalendarBindingExists: false,
+    sameRoom: false,
+    botIsSteward: false,
+    safeForOwnedCleanup: false,
   };
 }
 function isRecord(value: unknown): value is Record<string, unknown> {

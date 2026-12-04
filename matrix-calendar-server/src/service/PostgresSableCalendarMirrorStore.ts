@@ -38,12 +38,15 @@ export class PostgresSableCalendarMirrorStore {
           revision text NOT NULL,
           current_event_id text NOT NULL,
           pending_redaction_event_ids jsonb NOT NULL,
+          pending_publications jsonb NOT NULL DEFAULT '[]'::jsonb,
           cancelled boolean NOT NULL,
           updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
           PRIMARY KEY (source_room_id, destination_room_id, event_uid),
-          CHECK (jsonb_typeof(pending_redaction_event_ids) = 'array')
+          CHECK (jsonb_typeof(pending_redaction_event_ids) = 'array'),
+          CHECK (jsonb_typeof(pending_publications) = 'array')
         )
       `;
+      await transaction`ALTER TABLE matrix_calendar.sable_calendar_mirror ADD COLUMN IF NOT EXISTS pending_publications jsonb NOT NULL DEFAULT '[]'::jsonb`;
     });
   }
 
@@ -58,11 +61,16 @@ export class PostgresSableCalendarMirrorStore {
         revision: string;
         current_event_id: string;
         pending_redaction_event_ids: string[];
+        pending_publications: {
+          revision: string;
+          transactionId: string;
+          marker: string;
+        }[];
         cancelled: boolean;
       }[]
     >`
       SELECT source_room_id, destination_room_id, event_uid, revision,
-        current_event_id, pending_redaction_event_ids, cancelled
+        current_event_id, pending_redaction_event_ids, cancelled, pending_publications
       FROM matrix_calendar.sable_calendar_mirror
       WHERE source_room_id = ${pair.sourceRoomId}
         AND destination_room_id = ${pair.destinationRoomId}
@@ -74,6 +82,7 @@ export class PostgresSableCalendarMirrorStore {
       revision: row.revision,
       currentEventId: row.current_event_id,
       pendingRedactionEventIds: row.pending_redaction_event_ids,
+      pendingPublications: row.pending_publications,
       cancelled: row.cancelled,
     }));
   }
@@ -82,11 +91,12 @@ export class PostgresSableCalendarMirrorStore {
     await this.sql`
       INSERT INTO matrix_calendar.sable_calendar_mirror (
         source_room_id, destination_room_id, event_uid, revision,
-        current_event_id, pending_redaction_event_ids, cancelled, updated_at
+        current_event_id, pending_redaction_event_ids, cancelled, pending_publications, updated_at
       ) VALUES (
         ${record.sourceRoomId}, ${record.destinationRoomId}, ${record.uid},
         ${record.revision}, ${record.currentEventId},
         ${this.sql.json(record.pendingRedactionEventIds)}, ${record.cancelled},
+        ${this.sql.json(record.pendingPublications ?? [])},
         clock_timestamp()
       )
       ON CONFLICT (source_room_id, destination_room_id, event_uid) DO UPDATE SET
@@ -94,8 +104,34 @@ export class PostgresSableCalendarMirrorStore {
         current_event_id = EXCLUDED.current_event_id,
         pending_redaction_event_ids = EXCLUDED.pending_redaction_event_ids,
         cancelled = EXCLUDED.cancelled,
+        pending_publications = EXCLUDED.pending_publications,
         updated_at = clock_timestamp()
     `;
+  }
+
+  async withRoomLock<T>(
+    pair: SableCalendarMirrorPair,
+    action: () => Promise<T>,
+  ): Promise<T | undefined> {
+    const connection = await this.sql.reserve();
+    const lockKey = `${pair.sourceRoomId}\n${pair.destinationRoomId}`;
+    let locked = false;
+    try {
+      const rows = await connection<{ acquired: boolean }[]>`
+        SELECT pg_try_advisory_lock(hashtextextended(${lockKey}, 49)) AS acquired
+      `;
+      locked = rows[0]?.acquired === true;
+      if (!locked) return undefined;
+      return await action();
+    } finally {
+      try {
+        if (locked) {
+          await connection`SELECT pg_advisory_unlock(hashtextextended(${lockKey}, 49))`;
+        }
+      } finally {
+        await connection.release();
+      }
+    }
   }
 
   async onApplicationShutdown(): Promise<void> {

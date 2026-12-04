@@ -35,8 +35,8 @@ jest.mock('../caldav/MatrixOpenIdCalDavCredentialProvider', () => ({
 }));
 
 const pair: SableCalendarMirrorPair = {
-  sourceRoomId: '!source:example.org',
   destinationRoomId: '!sable:example.org',
+  sourceRoomId: '!sable:example.org',
 };
 
 class MissingStateError extends Error {
@@ -49,10 +49,16 @@ function harness(fetchImpl: typeof fetch = fetch) {
     getRoomStateEvent: jest.fn(async (_room: string, type: string) => {
       if (type === 'm.room.create') return { type: 'chat.commet.calendar' };
       if (type === 'm.room.join_rules') return { join_rule: 'invite' };
+      if (type === 'm.room.history_visibility')
+        return { history_visibility: 'joined' };
       if (type === 'm.room.power_levels')
         return {
           users: { '@bot:example.org': 100 },
-          events: { [SABLE_CALENDAR_EVENTS_EVENT]: 0 },
+          events: {
+            [SABLE_CALENDAR_EVENTS_EVENT]: 50,
+            [SABLE_CALENDAR_CREATE_EVENT]: 50,
+            'chat.commet.calendars': 50,
+          },
           state_default: 50,
           redact: 50,
         };
@@ -128,7 +134,7 @@ describe('MatrixSableCalendarMirrorPort', () => {
     expect(h.matrix.sendStateEvent).not.toHaveBeenCalled();
   });
 
-  it('publishes with the deterministic Matrix transaction endpoint and refuses foreign redactions', async () => {
+  it('publishes with the supplied Matrix transaction endpoint and refuses foreign redactions', async () => {
     const h = harness();
     await h.port.inspectRooms(pair);
     await h.port.publish(
@@ -144,6 +150,7 @@ describe('MatrixSableCalendarMirrorPort', () => {
         revision: 'revision',
       },
       'stable-transaction',
+      'unique-marker',
     );
     expect(h.matrix.doRequest).toHaveBeenCalledWith(
       'PUT',
@@ -153,6 +160,7 @@ describe('MatrixSableCalendarMirrorPort', () => {
       null,
       expect.objectContaining({
         'm.relates_to': { rel_type: 'm.reference', event_id: '$anchor' },
+        'org.matrix-calendar-widget.sable_mirror': { marker: 'unique-marker' },
       }),
     );
     h.matrix.getEvent.mockResolvedValueOnce({
@@ -164,6 +172,22 @@ describe('MatrixSableCalendarMirrorPort', () => {
       h.port.redactOwnedEvent(pair, '$foreign', 'redaction-txn'),
     ).rejects.toThrow('not owned');
     expect(h.matrix.doRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('denies dispatch without the existing valid calendar anchor and never provisions room state', async () => {
+    const h = harness();
+    const original = h.matrix.getRoomStateEvent.getMockImplementation()!;
+    h.matrix.getRoomStateEvent.mockImplementation(async (room, type) => {
+      if (type === 'chat.commet.calendars')
+        throw new MissingStateError('missing');
+      return original(room, type);
+    });
+    await expect(h.port.inspectRooms(pair)).resolves.toMatchObject({
+      destinationCanSendCalendarEvents: false,
+      safeForOwnedCleanup: true,
+    });
+    expect(h.matrix.sendStateEvent).not.toHaveBeenCalled();
+    expect(h.matrix.doRequest).not.toHaveBeenCalled();
   });
 
   it('uses the exact bound service collection and excludes CLASS:PRIVATE before decoding', async () => {

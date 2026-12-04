@@ -22,18 +22,27 @@ experimental interoperability is isolated behind a server feature gate.
    explicit source-room and destination-room pairs. Resolve each source room
    through the existing authoritative room-calendar binding registry; personal
    calendar collections are never eligible.
-2. Before reading or publishing, require a Sable calendar room type, invite-only
-   join rule, private room visibility, sufficient event-send and own-event
-   redaction power, and a destination audience that is a subset of the source
-   room audience. Missing or unavailable Matrix state denies the mirror run.
+2. The first release supports only one private, invite-only Sable calendar room
+   that is also the existing source room with its authoritative calendar
+   binding. Require joined-only history visibility and steward-level power for
+   the Sable event types, calendar index state, redaction, and anchor. Missing
+   or unavailable Matrix state denies dispatch. Cross-room copies are deferred:
+   they need a separately designed membership lifecycle. A normal existing
+   calendar room needs a newly typed room for a pilot; live bindings are not
+   migrated and room creation is not automated.
 3. Use Sable's `chat.commet.calendar_create` timeline event as the calendar
    anchor, `chat.commet.calendars` state at the empty state key to bind the
    anchor, and `chat.commet.calendar_events` events with `m.relates_to` set to
    `m.reference`, the Sable RFC 8984 format, and an event entry containing the
-   stable CalDAV UID.
-4. Persist the canonical revision, published event ID, and pending redactions.
-   Use deterministic Matrix transaction IDs for event publication and cleanup.
-   Retire old revisions only after the replacement is safely checkpointed.
+   stable CalDAV UID. The mirror confirms the existing bot-owned anchor and
+   index; it does not provision or rewrite room state.
+4. Persist the canonical revision, published event ID, pending publication
+   identity, and pending redactions. Each publication uses a fresh Matrix
+   transaction ID and an opaque bot-owned marker. Persist the intent before
+   sending, then recover accepted-but-unacknowledged sends by a bounded timeline
+   lookup before retrying. Never replay a superseded payload; keep unresolved
+   intents discoverable until safe. Retire old revisions only after the
+   replacement is safely checkpointed.
    Cancellation may redact only checkpoint-owned event IDs, and only after a
    complete authoritative CalDAV observation. Never redact events that were
    not created by this mirror.
@@ -52,6 +61,9 @@ experimental interoperability is isolated behind a server feature gate.
   CalDAV poll publishes the canonical version; no Sable edit is imported.
 - PostgreSQL checkpoint state is required for safe retries and cancellation.
   Without it, the feature remains disabled.
+- PostgreSQL advisory locks serialize room reconciliation across replicas.
+- An existing normal calendar room is not converted in place. A pilot requires
+  a separately created Sable calendar room with a room-calendar binding.
 - A first release supports only the explicitly implemented JSCalendar subset.
   Sable client validation is required before enabling production pairs.
 - Authentication, room authorization, persistence, and serialization changes
