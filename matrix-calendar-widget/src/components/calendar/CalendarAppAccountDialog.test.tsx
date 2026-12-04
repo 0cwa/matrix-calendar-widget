@@ -194,9 +194,12 @@ describe('<CalendarAppAccountDialog />', () => {
     }
   });
 
-  it.each(['the popup is blocked', 'navigation is rejected'])(
+  it.each([
+    ['the popup is blocked', 0],
+    ['navigation is rejected', 1],
+  ])(
     'keeps the retry link and manual details when %s',
-    async (failure) => {
+    async (failure, tabCloseCount) => {
       const userAgent = Object.getOwnPropertyDescriptor(
         window.navigator,
         'userAgent',
@@ -241,9 +244,7 @@ describe('<CalendarAppAccountDialog />', () => {
           screen.getByDisplayValue(`https://api.example.test/${NEW}/`),
         ).toBeInTheDocument();
         expect(screen.getByDisplayValue(NEW)).toBeInTheDocument();
-        if (failure === 'navigation is rejected') {
-          expect(setupWindow.close).toHaveBeenCalledOnce();
-        }
+        expect(setupWindow.close).toHaveBeenCalledTimes(tabCloseCount);
       } finally {
         open.mockRestore();
         if (userAgent) {
