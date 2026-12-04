@@ -279,8 +279,8 @@ async function expectAllStoreSchemasOwnedByRole(
     { schema: 'matrix_calendar_bindings', version: 1, version_count: 1 },
     {
       schema: 'matrix_calendar_private_clients',
-      version: 2,
-      version_count: 2,
+      version: 5,
+      version_count: 5,
     },
   ]);
 }
