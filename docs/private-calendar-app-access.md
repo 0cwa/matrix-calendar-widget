@@ -50,9 +50,10 @@ Choose **Create account** once.
 The app finds each calendar separately and can hide any of them. The account
 is read-only; make changes in Matrix. When you join a room whose calendar is
 shared, or leave one, the app's next sync adds or removes that calendar. A
-personal calendar you create in another app appears after you open the widget
-and choose **Add new calendars**. Calendar managers turn syncing on or off for
-their room in the same dialog; it is off by default. If the operator changes
+personal calendar you create in another app is enrolled when you next open or
+refresh the widget; the app can then discover it on its next sync. Calendar
+managers turn syncing on or off for their room in the same dialog; it is off by
+default. If the operator changes
 which calendar a room uses, syncing for that room turns off, even if the room
 later returns to its earlier calendar, until a calendar manager turns it on
 again. For a room whose calendar the operator set in configuration, syncing

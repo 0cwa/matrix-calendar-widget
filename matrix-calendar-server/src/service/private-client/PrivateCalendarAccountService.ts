@@ -67,6 +67,8 @@ import {
 
 const SECRET_LENGTH_BYTES = 32;
 const ROOM_SCAN_INTERVAL_MS = 60_000;
+const PERSONAL_SCAN_INTERVAL_MS = 60_000;
+const MAX_PERSONAL_SCAN_KEYS = 512;
 const MAX_ROOM_SCAN_ENTRIES = 10_000;
 const FALLBACK_ROOM_NAME = 'Room calendar';
 
@@ -120,6 +122,8 @@ export class PrivateCalendarAccountService implements PrivateCalendarAccountDisc
   private readonly eligibility: PrivateCalendarAccountEligibility;
   private readonly locks = new Map<string, Promise<void>>();
   private readonly lastRoomScan = new Map<string, number>();
+  private readonly lastPersonalScan = new Map<string, number>();
+  private readonly personalScans = new Map<string, Promise<void>>();
 
   constructor(
     private readonly appConfig: IAppConfiguration,
@@ -308,6 +312,136 @@ export class PrivateCalendarAccountService implements PrivateCalendarAccountDisc
       const current = await this.requireStore().getByAppId(appId, this.now());
       return accountMetadata(current ?? record);
     });
+  }
+
+  /**
+   * Best-effort personal-source reconciliation from an authenticated widget
+   * request. The caller must pass the request's fresh OpenID proof.
+   */
+  async reconcilePersonalCalendars(
+    userContext: IUserContext,
+    openIdCredential: IMatrixOpenIdCredential | undefined,
+    onlyCalendarId?: string,
+  ): Promise<void> {
+    if (!this.isAvailable()) return;
+    const userId = userContext.userId;
+    const inFlight = this.personalScans.get(userId);
+    if (inFlight) return inFlight;
+    const now = this.now().getTime();
+    const lastScan = this.lastPersonalScan.get(userId);
+    if (
+      onlyCalendarId === undefined &&
+      lastScan !== undefined &&
+      now - lastScan < PERSONAL_SCAN_INTERVAL_MS
+    ) {
+      return;
+    }
+    if (onlyCalendarId === undefined) {
+      if (
+        !this.lastPersonalScan.has(userId) &&
+        this.lastPersonalScan.size >= MAX_PERSONAL_SCAN_KEYS
+      ) {
+        const oldestUserId = this.lastPersonalScan.keys().next().value;
+        if (oldestUserId !== undefined) {
+          this.lastPersonalScan.delete(oldestUserId);
+        }
+      }
+      this.lastPersonalScan.set(userId, now);
+    }
+
+    const scan = this.reconcilePersonalCalendarsNow(
+      userContext,
+      openIdCredential,
+      onlyCalendarId,
+    );
+    this.personalScans.set(userId, scan);
+    try {
+      await scan;
+    } finally {
+      if (this.personalScans.get(userId) === scan) {
+        this.personalScans.delete(userId);
+      }
+    }
+  }
+
+  private async reconcilePersonalCalendarsNow(
+    userContext: IUserContext,
+    openIdCredential: IMatrixOpenIdCredential | undefined,
+    onlyCalendarId?: string,
+  ): Promise<void> {
+    try {
+      const accounts = (
+        await this.requireStore().listAccountsForUser(
+          userContext.userId,
+          this.now(),
+        )
+      )
+        .filter(
+          (record) =>
+            record.target.target === 'account' &&
+            record.state === 'active' &&
+            record.mapState === 'present',
+        )
+        .slice(0, PRIVATE_CALENDAR_CLIENT_LIMITS.maxActivePerActorAndTarget);
+      if (accounts.length === 0) return;
+      const sources = (
+        await this.personalSources(userContext, openIdCredential)
+      ).filter(
+        (source) =>
+          onlyCalendarId === undefined ||
+          source.source.calendarId === onlyCalendarId,
+      );
+      for (const record of accounts) {
+        await this.withLock(`account\0${record.appId}`, async () => {
+          const aliases = await this.requireStore().listAccountAliases(
+            record.appId,
+          );
+          const existingSources = sources.filter((source) =>
+            aliases.some(
+              (alias) =>
+                sameAccountSource(alias.source, source.source) &&
+                alias.canonicalPath === source.canonicalPath &&
+                alias.nativeOwner === source.nativeOwner,
+            ),
+          );
+          const retrySources = existingSources.filter((source) =>
+            aliases.some(
+              (alias) =>
+                sameAccountSource(alias.source, source.source) &&
+                alias.canonicalPath === source.canonicalPath &&
+                alias.nativeOwner === source.nativeOwner &&
+                alias.state !== 'present',
+            ),
+          );
+          const activeAliasCount = aliases.filter(
+            (alias) => alias.state !== 'removed',
+          ).length;
+          const newSources = sources
+            .filter(
+              (source) =>
+                !existingSources.some((candidate) =>
+                  sameAccountSource(candidate.source, source.source),
+                ),
+            )
+            .slice(
+              0,
+              Math.max(
+                0,
+                PRIVATE_CALENDAR_CLIENT_LIMITS.maxAliasesPerAccount -
+                  activeAliasCount,
+              ),
+            );
+          for (const source of [...retrySources, ...newSources]) {
+            await this.enrollSource(record.appId, source, undefined).catch(
+              () => undefined,
+            );
+          }
+        }).catch(() => undefined);
+      }
+    } catch {
+      // Calendar listing and creation remain successful when optional account
+      // enrollment is disabled or temporarily unavailable.
+    }
   }
 
   async revoke(

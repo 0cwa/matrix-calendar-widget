@@ -283,6 +283,7 @@ describe('read-only multi-calendar account provisioning', () => {
   let appConfig: IAppConfiguration;
   let service: PrivateCalendarAccountService;
   let randomCounter: number;
+  let personalDiscover: jest.Mock;
   let bindings: { roomId: string; calendarId: string }[];
 
   beforeEach(() => {
@@ -311,16 +312,17 @@ describe('read-only multi-calendar account provisioning', () => {
         ownerUrl: `${RADICALE}/alice/`,
       },
     ];
-    jest.mocked(CalDavDiscoveryClient).mockImplementation(
-      () =>
-        ({
-          discover: async () => ({
-            principalUrl: `${RADICALE}/alice/`,
-            calendarHomeUrl: `${RADICALE}/alice/`,
-            calendars: personalCalendars,
-          }),
-        }) as unknown as CalDavDiscoveryClient,
-    );
+    personalDiscover = jest.fn(async () => ({
+      principalUrl: `${RADICALE}/alice/`,
+      calendarHomeUrl: `${RADICALE}/alice/`,
+      calendars: personalCalendars,
+    }));
+    jest
+      .mocked(CalDavDiscoveryClient)
+      .mockImplementation(
+        () =>
+          ({ discover: personalDiscover }) as unknown as CalDavDiscoveryClient,
+      );
     appConfig = {
       radicale_url: `${RADICALE}/`,
       room_calendar_access_enabled: true,
@@ -583,6 +585,102 @@ describe('read-only multi-calendar account provisioning', () => {
       basic(created.username, created.secret),
     );
     expect(work()?.state).toBe('present');
+  });
+
+  it('reconciles personal calendars discovered on a later widget open', async () => {
+    const created = await service.create(userContext, proof, ORG);
+    personalCalendars.push({
+      href: `${RADICALE}/alice/elsewhere/`,
+      displayName: 'Elsewhere',
+      components: ['VEVENT'],
+      ownerUrl: `${RADICALE}/alice/`,
+    });
+
+    await Promise.all([
+      service.reconcilePersonalCalendars(userContext, proof),
+      service.reconcilePersonalCalendars(userContext, proof),
+    ]);
+    await service.reconcilePersonalCalendars(userContext, proof);
+
+    const aliases = await store.listAccountAliases(created.username);
+    expect(
+      aliases.filter((alias) => alias.canonicalPath === '/alice/elsewhere/'),
+    ).toHaveLength(1);
+    expect(
+      aliases.find((alias) => alias.canonicalPath === '/alice/elsewhere/')
+        ?.state,
+    ).toBe('created');
+    expect(
+      radicale.maps.filter((map) => map.PathMapped === '/alice/elsewhere/'),
+    ).toHaveLength(1);
+    expect(
+      radicale.maps.find((map) => map.PathMapped === '/alice/elsewhere/')
+        ?.Permissions,
+    ).toBe('r');
+    // Account creation discovers once; overlapping and repeated list
+    // refreshes share one additional discovery.
+    expect(personalDiscover).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing when multi-calendar accounts are disabled', async () => {
+    const created = await service.create(userContext, proof, ORG);
+    personalCalendars.push({
+      href: `${RADICALE}/alice/disabled/`,
+      displayName: 'Disabled',
+      components: ['VEVENT'],
+      ownerUrl: `${RADICALE}/alice/`,
+    });
+    appConfig.private_calendar_accounts_enabled = false;
+
+    await expect(
+      service.reconcilePersonalCalendars(userContext, proof),
+    ).resolves.toBeUndefined();
+    expect(await store.listAccountAliases(created.username)).toHaveLength(3);
+    expect(personalDiscover).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not discover personal calendars when no account is active', async () => {
+    const created = await service.create(userContext, proof, ORG);
+    const discoveryCount = personalDiscover.mock.calls.length;
+    await service.revoke(userContext, proof, created.username);
+
+    await service.reconcilePersonalCalendars(userContext, proof);
+
+    expect(personalDiscover).toHaveBeenCalledTimes(discoveryCount);
+  });
+
+  it('keeps reconciliation best effort and retries a partial alias failure', async () => {
+    const created = await service.create(userContext, proof, ORG);
+    personalCalendars.push({
+      href: `${RADICALE}/alice/retry/`,
+      displayName: 'Retry',
+      components: ['VEVENT'],
+      ownerUrl: `${RADICALE}/alice/`,
+    });
+    radicale.failCreateFor.add('/alice/retry/');
+
+    await expect(
+      service.reconcilePersonalCalendars(userContext, proof),
+    ).resolves.toBeUndefined();
+    expect(store.records.get(created.username)?.state).toBe('active');
+    expect(
+      (await store.listAccountAliases(created.username)).find(
+        (alias) => alias.canonicalPath === '/alice/retry/',
+      )?.state,
+    ).toBe('pending');
+
+    radicale.failCreateFor.clear();
+    await service.reconcilePersonalCalendars(
+      userContext,
+      proof,
+      `${RADICALE}/alice/retry/`,
+    );
+    expect(
+      (await store.listAccountAliases(created.username)).some(
+        (alias) =>
+          alias.canonicalPath === '/alice/retry/' && alias.state === 'created',
+      ),
+    ).toBe(true);
   });
 
   it('never enrolls an incoming share listed in the owner home as personal', async () => {

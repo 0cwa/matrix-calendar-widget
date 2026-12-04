@@ -39,6 +39,7 @@ import { IUserContext } from '../model/IUserContext';
 import { GatewayAccessService } from './GatewayAccessService';
 import { MatrixCalendarAuthorizationFactory } from './MatrixCalendarAuthorization';
 import { RoomCalendarCalDavAccess } from './RoomCalendarCalDavAccess';
+import { PrivateCalendarAccountService } from './private-client/PrivateCalendarAccountService';
 import { PrivateCalendarClientService } from './private-client/PrivateCalendarClientService';
 import { PublicCalendarFeedService } from './public-feed/PublicCalendarFeedService';
 
@@ -57,6 +58,8 @@ export class GatewayCalendarService {
     @Optional() private readonly publicFeed?: PublicCalendarFeedService,
     @Optional() private readonly privateClient?: PrivateCalendarClientService,
     @Optional() private readonly matrixClient?: MatrixClient,
+    @Optional()
+    private readonly privateAccounts?: PrivateCalendarAccountService,
   ) {}
   async listCalendars(
     userContext: IUserContext,
@@ -106,6 +109,8 @@ export class GatewayCalendarService {
         'Not allowed to list calendars for this Matrix room',
       );
     }
+
+    await this.reconcilePersonalCalendars(userContext, openIdCredential);
 
     const radicaleUrl = this.requireRadicaleBaseUrl();
     const credentialProvider = this.credentialProviderFactory.forRequest(
@@ -259,6 +264,12 @@ export class GatewayCalendarService {
         this.requireRadicaleBaseUrl(),
         credentialProvider,
       ).createCalendar(name, `calendar-${randomUUID()}`);
+
+      await this.reconcilePersonalCalendars(
+        userContext,
+        openIdCredential,
+        calendar.href,
+      );
 
       return new CalendarGatewayCalendarDto(
         calendar.href,
@@ -536,6 +547,22 @@ export class GatewayCalendarService {
       code: 'invalid-calendar-target',
       message: 'target must be personal or room',
     });
+  }
+
+  private async reconcilePersonalCalendars(
+    userContext: IUserContext,
+    openIdCredential: IMatrixOpenIdCredential | undefined,
+    onlyCalendarId?: string,
+  ): Promise<void> {
+    try {
+      await this.privateAccounts?.reconcilePersonalCalendars(
+        userContext,
+        openIdCredential,
+        onlyCalendarId,
+      );
+    } catch {
+      // Optional account enrollment must not change calendar operations.
+    }
   }
 
   private operatorManagedCollectionError(): ForbiddenException {
