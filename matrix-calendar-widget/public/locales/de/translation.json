@@ -11,6 +11,7 @@
     "copyUrl": "Adresse kopieren",
     "copyUsername": "Benutzernamen kopieren",
     "create": "Konto erstellen",
+    "createAndOpenDavx5": "Erstellen und in DAVx⁵ öffnen",
     "createdLabel": "Erstellt {{date}}",
     "createdTitle": "Konto erstellt",
     "createFailed": "Das Konto konnte nicht erstellt werden. Versuche es erneut.",

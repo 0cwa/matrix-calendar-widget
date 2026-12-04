@@ -39,10 +39,13 @@ When the operator has also enabled read-only calendar app accounts, open
 **Calendar options** and choose **Add to my calendar app**. The dialog lists
 the calendars that will sync: your personal calendars and the room calendars
 you can see whose calendar manager has allowed syncing to calendar apps.
-Choose **Create account** once.
+On Android, choose **Create and open in DAVx⁵** to create the account once and
+open DAVx⁵ with its address. If the browser blocks the handoff or DAVx⁵ is not
+available, use the **Open in DAVx⁵** retry link after creation or enter the
+manual details shown below. **Create account** remains available for manual
+setup on any client.
 
-- On Android, **Open in DAVx⁵** starts account setup with the server address.
-  Enter the username and app password shown below it.
+- In DAVx⁵, enter the username and app password shown below the link.
 - In Apple Calendar, add an account under **Other** › **Add CalDAV Account**.
   In Thunderbird and other apps, add a CalDAV account. Enter the server
   address, username, and app password.

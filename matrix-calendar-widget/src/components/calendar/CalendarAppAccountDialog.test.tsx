@@ -147,6 +147,91 @@ describe('<CalendarAppAccountDialog />', () => {
     expect(JSON.stringify({ ...sessionStorage })).not.toContain(SECRET);
   });
 
+  it('creates once and opens the same validated, address-only DAVx⁵ URI on Android', async () => {
+    const userAgent = Object.getOwnPropertyDescriptor(
+      window.navigator,
+      'userAgent',
+    );
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile',
+    });
+    const replace = vi.fn();
+    const setupWindow = {
+      close: vi.fn(),
+      location: { replace },
+      opener: window,
+    } as unknown as Window;
+    const open = vi.spyOn(window, 'open').mockReturnValue(setupWindow);
+    const { methods } = setup();
+
+    try {
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: 'Create and open in DAVx⁵',
+        }),
+      );
+      expect(open).toHaveBeenCalledWith('about:blank', '_blank');
+      expect(await screen.findByText('Account created')).toBeInTheDocument();
+      const expectedUri = `caldavs://api.example.test/${NEW}/`;
+      expect(replace).toHaveBeenCalledWith(expectedUri);
+      expect(methods.createCalendarAppAccount).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByRole('link', { name: 'Open in DAVx⁵ (Android)' }),
+      ).toHaveAttribute('href', expectedUri);
+      expect(expectedUri).not.toContain(SECRET);
+      expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
+      expect(
+        screen.getByDisplayValue(`https://api.example.test/${NEW}/`),
+      ).toBeInTheDocument();
+    } finally {
+      open.mockRestore();
+      if (userAgent) {
+        Object.defineProperty(window.navigator, 'userAgent', userAgent);
+      } else {
+        Reflect.deleteProperty(window.navigator, 'userAgent');
+      }
+    }
+  });
+
+  it('keeps the retry link and manual details when the browser blocks DAVx⁵', async () => {
+    const userAgent = Object.getOwnPropertyDescriptor(
+      window.navigator,
+      'userAgent',
+    );
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile',
+    });
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { methods } = setup();
+
+    try {
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: 'Create and open in DAVx⁵',
+        }),
+      );
+      expect(await screen.findByText('Account created')).toBeInTheDocument();
+      expect(methods.createCalendarAppAccount).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByRole('link', { name: 'Open in DAVx⁵ (Android)' }),
+      ).toHaveAttribute('href', `caldavs://api.example.test/${NEW}/`);
+      expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
+      expect(
+        screen.getByDisplayValue(`https://api.example.test/${NEW}/`),
+      ).toBeInTheDocument();
+      expect(screen.getByDisplayValue(NEW)).toBeInTheDocument();
+    } finally {
+      open.mockRestore();
+      if (userAgent) {
+        Object.defineProperty(window.navigator, 'userAgent', userAgent);
+      } else {
+        Reflect.deleteProperty(window.navigator, 'userAgent');
+      }
+    }
+  });
+
   it('asks before closing while the password is visible', async () => {
     const { onClose } = setup();
     fireEvent.click(

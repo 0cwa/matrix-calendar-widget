@@ -178,6 +178,36 @@ export function CalendarAppAccountDialog({
       }
     });
 
+  const createAndOpenDavx5 = () => {
+    // Keep the browser's user activation while the account request is in flight.
+    // If the browser blocks this tab, account creation still succeeds and the
+    // validated retry link and manual details remain available below.
+    const setupWindow = window.open('about:blank', '_blank');
+    run('create-open', 'create', async () => {
+      if (!accounts) {
+        setupWindow?.close();
+        return;
+      }
+      setCreated(undefined);
+      setCopied({});
+      try {
+        const result = await accounts.createCalendarAppAccount();
+        setCreated(result);
+        setConfirm(undefined);
+        const setupUri = davx5SetupUri(result.setupUrl);
+        if (setupWindow && setupUri) {
+          setupWindow.opener = null;
+          setupWindow.location.replace(setupUri);
+        } else {
+          setupWindow?.close();
+        }
+      } catch (cause) {
+        setupWindow?.close();
+        throw cause;
+      }
+    });
+  };
+
   const revoke = (appId: string) =>
     run(`revoke:${appId}`, 'revoke', async () => {
       await accounts?.revokeCalendarAppAccount(appId);
@@ -206,6 +236,8 @@ export function CalendarAppAccountDialog({
   const activeAccounts =
     overview?.accounts.filter((account) => account.state !== 'revoked') ?? [];
   const davx5 = created ? davx5SetupUri(created.setupUrl) : undefined;
+  const supportsDavx5Setup =
+    typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
   const room = overview?.roomSubscriptions;
 
   return (
@@ -414,15 +446,31 @@ export function CalendarAppAccountDialog({
           {t('common.close', 'Close')}
         </Button>
         {overview && !created && error !== 'unavailable' && (
-          <Button
-            disabled={busy !== undefined}
-            onClick={() => void create()}
-            variant="contained"
-          >
-            {busy === 'create'
-              ? t('calendarAppAccount.creating', 'Creating account…')
-              : t('calendarAppAccount.create', 'Create account')}
-          </Button>
+          <Stack direction="row" flexWrap="wrap" gap={1}>
+            {supportsDavx5Setup && (
+              <Button
+                disabled={busy !== undefined}
+                onClick={createAndOpenDavx5}
+                variant="contained"
+              >
+                {busy === 'create-open'
+                  ? t('calendarAppAccount.creating', 'Creating account…')
+                  : t(
+                      'calendarAppAccount.createAndOpenDavx5',
+                      'Create and open in DAVx⁵',
+                    )}
+              </Button>
+            )}
+            <Button
+              disabled={busy !== undefined}
+              onClick={() => void create()}
+              variant={supportsDavx5Setup ? 'outlined' : 'contained'}
+            >
+              {busy === 'create'
+                ? t('calendarAppAccount.creating', 'Creating account…')
+                : t('calendarAppAccount.create', 'Create account')}
+            </Button>
+          </Stack>
         )}
       </DialogActions>
       <Dialog
