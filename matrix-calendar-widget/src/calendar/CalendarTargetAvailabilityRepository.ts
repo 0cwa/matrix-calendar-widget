@@ -31,6 +31,8 @@ export type CalendarRoomCapabilities = {
   canManageReminders: boolean;
   canManagePublicFeed?: boolean;
   canManagePrivateClients?: boolean;
+  /** Advisory: read-only multi-calendar app accounts are available. */
+  canUsePrivateCalendarAccount?: boolean;
 };
 
 export type CalendarListWithAvailability = {

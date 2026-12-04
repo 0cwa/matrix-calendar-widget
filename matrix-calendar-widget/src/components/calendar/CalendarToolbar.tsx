@@ -34,12 +34,14 @@ import { Ref, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CalendarFilters,
+  isCalendarAppAccountRepository,
   isCalendarPrivateClientRepository,
   isCalendarPublicFeedRepository,
   isCalendarRoomReminderRepository,
   useCalendarRepository,
   useCalendars,
 } from '../../calendar';
+import { CalendarAppAccountDialog } from './CalendarAppAccountDialog';
 import { CalendarColorDialog } from './CalendarColorDialog';
 import { CalendarCreateDialog } from './CalendarCreateDialog';
 import { CalendarDeleteDialog } from './CalendarDeleteDialog';
@@ -102,6 +104,7 @@ export function CalendarToolbar({
   const [colorOpen, setColorOpen] = useState(false);
   const [publicFeedOpen, setPublicFeedOpen] = useState(false);
   const [privateClientOpen, setPrivateClientOpen] = useState(false);
+  const [appAccountOpen, setAppAccountOpen] = useState(false);
   const [privateClientRecovery, setPrivateClientRecovery] = useState<
     StalePrivateClientRecovery[]
   >([]);
@@ -132,6 +135,10 @@ export function CalendarToolbar({
   const privateClientCalendars = calendars.data.filter(
     (calendar) => calendar.canManagePrivateClients === true,
   );
+  // Advisory only; the account endpoints recheck the gate and membership.
+  const offerAppAccount =
+    isCalendarAppAccountRepository(calendarRepository) &&
+    calendars.roomCapabilities?.canUsePrivateCalendarAccount === true;
   const showCreate = calendars.loading || writableCalendars.length > 0;
   const showReadOnly = !showCreate && calendars.data.length > 0;
 
@@ -277,6 +284,18 @@ export function CalendarToolbar({
                       },
                     ]
                   : []),
+                ...(!calendars.loading && offerAppAccount
+                  ? [
+                      {
+                        label: t(
+                          'calendarAppAccount.action',
+                          'Add to my calendar app',
+                        ),
+                        icon: <PhonelinkLockIcon />,
+                        onSelect: () => setAppAccountOpen(true),
+                      },
+                    ]
+                  : []),
                 ...(!calendars.loading &&
                 privateClientCalendars.length > 0 &&
                 supportsPrivateClients
@@ -343,6 +362,18 @@ export function CalendarToolbar({
           calendars={publicFeedCalendars}
           onClose={() => setPublicFeedOpen(false)}
           open={publicFeedOpen}
+        />
+      )}
+
+      {offerAppAccount && (
+        <CalendarAppAccountDialog
+          onChooseSingleCalendar={
+            supportsPrivateClients && privateClientCalendars.length > 0
+              ? () => setPrivateClientOpen(true)
+              : undefined
+          }
+          onClose={() => setAppAccountOpen(false)}
+          open={appAccountOpen}
         />
       )}
 

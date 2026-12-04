@@ -29,6 +29,12 @@ import {
   type CalendarEventProjectionDiagnosticSummary,
 } from '@matrix-calendar-widget/calendar';
 import { DateTime } from 'luxon';
+import type {
+  CalendarAppAccount,
+  CalendarAppAccountOverview,
+  CalendarAppAccountRepository,
+  CreatedCalendarAppAccount,
+} from './CalendarAppAccountRepository';
 import type { CalendarDiagnostics } from './CalendarDiagnosticsRepository';
 import type {
   CalendarPrivateClientRepository,
@@ -60,6 +66,11 @@ import {
   isRoomCalendarAccessDenied,
   RoomCalendarBindingMissingError,
 } from './GatewayCalendarTransport';
+import {
+  parseCalendarAppAccount,
+  parseCalendarAppAccountOverview,
+  parseCreatedCalendarAppAccount,
+} from './gatewayCalendarAppAccountParsers';
 import { isRecord, isSafeMatrixRoomId } from './gatewayParserUtils';
 import {
   invalidPrivateCalendarClients,
@@ -123,7 +134,8 @@ export class GatewayCalendarRepository
     CalendarTargetAvailabilityRepository,
     CalendarRoomReminderRepository,
     CalendarPublicFeedRepository,
-    CalendarPrivateClientRepository
+    CalendarPrivateClientRepository,
+    CalendarAppAccountRepository
 {
   private readonly calendarReferences = new Map<
     CalendarId,
@@ -492,6 +504,80 @@ export class GatewayCalendarRepository
     const metadata = validatePrivateCalendarClientMetadata(result);
     if (metadata.appId !== appId) throw invalidPrivateCalendarClients();
     return metadata;
+  }
+
+  async getCalendarAppAccountOverview(): Promise<CalendarAppAccountOverview> {
+    const roomId = this.options.roomId;
+    const result = await this.transport.requestJson<unknown>(
+      this.transport.url(
+        '/v1/calendar/private-accounts',
+        roomId ? { roomId } : {},
+      ),
+      { cache: 'no-store' },
+    );
+    return parseCalendarAppAccountOverview(result, roomId);
+  }
+
+  async createCalendarAppAccount(): Promise<CreatedCalendarAppAccount> {
+    const roomId = this.options.roomId;
+    const result = await this.transport.requestJson<unknown>(
+      this.transport.url('/v1/calendar/private-accounts', {}),
+      { method: 'POST', body: JSON.stringify(roomId ? { roomId } : {}) },
+    );
+    return parseCreatedCalendarAppAccount(result, this.options.baseUrl);
+  }
+
+  async refreshCalendarAppAccount(appId: string): Promise<CalendarAppAccount> {
+    if (!/^mcwpc~[a-f0-9]{48}$/u.test(appId)) {
+      throw invalidPrivateCalendarClients();
+    }
+    const roomId = this.options.roomId;
+    const result = await this.transport.requestJson<unknown>(
+      this.transport.url(
+        `/v1/calendar/private-accounts/${encodeURIComponent(appId)}/refresh`,
+        {},
+      ),
+      { method: 'POST', body: JSON.stringify(roomId ? { roomId } : {}) },
+    );
+    const account = parseCalendarAppAccount(result);
+    if (account.appId !== appId) throw invalidPrivateCalendarClients();
+    return account;
+  }
+
+  async revokeCalendarAppAccount(appId: string): Promise<CalendarAppAccount> {
+    if (!/^mcwpc~[a-f0-9]{48}$/u.test(appId)) {
+      throw invalidPrivateCalendarClients();
+    }
+    const result = await this.transport.requestJson<unknown>(
+      this.transport.url(
+        `/v1/calendar/private-accounts/${encodeURIComponent(appId)}`,
+        {},
+      ),
+      { method: 'DELETE' },
+    );
+    const account = parseCalendarAppAccount(result);
+    if (account.appId !== appId) throw invalidPrivateCalendarClients();
+    return account;
+  }
+
+  async setRoomCalendarAppSharing(enabled: boolean): Promise<boolean> {
+    const roomId = this.options.roomId;
+    if (!roomId) throw invalidPrivateCalendarClients();
+    const result = await this.transport.requestJson<unknown>(
+      this.transport.url(
+        '/v1/calendar/private-accounts/room-subscriptions',
+        {},
+      ),
+      { method: 'PUT', body: JSON.stringify({ roomId, enabled }) },
+    );
+    if (
+      !isRecord(result) ||
+      result.roomId !== roomId ||
+      typeof result.enabled !== 'boolean'
+    ) {
+      throw invalidPrivateCalendarClients();
+    }
+    return result.enabled;
   }
 
   async listRoomReminderAlarmOptions(
@@ -1116,6 +1202,10 @@ function validateRoomCapabilities(
     ...('canManagePrivateClients' in value &&
       typeof value.canManagePrivateClients === 'boolean' && {
         canManagePrivateClients: value.canManagePrivateClients,
+      }),
+    ...('canUsePrivateCalendarAccount' in value &&
+      typeof value.canUsePrivateCalendarAccount === 'boolean' && {
+        canUsePrivateCalendarAccount: value.canUsePrivateCalendarAccount,
       }),
   };
 }
