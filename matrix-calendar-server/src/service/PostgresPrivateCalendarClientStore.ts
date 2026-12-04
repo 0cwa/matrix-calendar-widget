@@ -16,14 +16,21 @@
 
 import postgres from 'postgres';
 import {
+  NewPrivateCalendarAccountAlias,
   NewPrivateCalendarClientRecord,
+  PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN,
   PRIVATE_CALENDAR_CLIENT_LIMITS,
+  PrivateCalendarAccountAlias,
+  PrivateCalendarAccountAliasInsertResult,
+  PrivateCalendarAccountAliasState,
   PrivateCalendarClientInsertResult,
   PrivateCalendarClientMapState,
   PrivateCalendarClientRecord,
+  PrivateCalendarClientRecordTarget,
   PrivateCalendarClientState,
   PrivateCalendarClientStore,
   PrivateCalendarClientTarget,
+  PrivateCalendarRoomSubscriptionPolicy,
 } from '../model/IPrivateCalendarClientStore';
 import { isMatrixUserId } from './MatrixIdentifiers';
 import { isCanonicalMatrixRoomId } from './RoomCalendarBindingResolver';
@@ -45,6 +52,26 @@ type PrivateCalendarClientRow = {
   created_at: Date | string;
   expires_at: Date | string;
   revoked_at: Date | string | null;
+};
+
+type PrivateCalendarAccountAliasRow = {
+  app_id: string;
+  alias: string;
+  source_kind: string;
+  room_id: string | null;
+  calendar_id: string;
+  canonical_path: string;
+  native_owner: string;
+  state: string;
+  created_at: Date | string;
+};
+
+type RoomSubscriptionPolicyRow = {
+  room_id: string;
+  calendar_id: string;
+  enabled: boolean;
+  updated_by: string;
+  updated_at: Date | string;
 };
 
 const APP_ID_PATTERN = /^mcwpc~[a-f0-9]{48}$/u;
@@ -137,6 +164,73 @@ const STORE_MIGRATIONS = [
         );
     `,
   },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE matrix_calendar_private_clients.private_calendar_clients
+        DROP CONSTRAINT IF EXISTS private_calendar_clients_target_kind_check;
+      ALTER TABLE matrix_calendar_private_clients.private_calendar_clients
+        ADD CONSTRAINT private_calendar_clients_target_kind_check
+        CHECK (target_kind IN ('personal', 'room', 'account'));
+      DO $$
+      DECLARE existing_constraint text;
+      BEGIN
+        FOR existing_constraint IN
+          SELECT conname
+          FROM pg_constraint
+          WHERE conrelid = 'matrix_calendar_private_clients.private_calendar_clients'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%owner_user_id%'
+        LOOP
+          EXECUTE format(
+            'ALTER TABLE matrix_calendar_private_clients.private_calendar_clients DROP CONSTRAINT %I',
+            existing_constraint
+          );
+        END LOOP;
+      END $$;
+      ALTER TABLE matrix_calendar_private_clients.private_calendar_clients
+        ADD CONSTRAINT private_calendar_clients_target_shape_check CHECK (
+          (target_kind = 'personal' AND owner_user_id = created_by AND room_id IS NULL)
+          OR
+          (target_kind = 'room' AND owner_user_id IS NULL AND room_id IS NOT NULL)
+          OR
+          (target_kind = 'account' AND owner_user_id = created_by AND room_id IS NULL
+            AND calendar_id = 'all' AND canonical_path = '/' || app_id || '/')
+        );
+      CREATE INDEX private_calendar_clients_account_owner_idx
+        ON matrix_calendar_private_clients.private_calendar_clients
+          (owner_user_id, created_at DESC)
+        WHERE target_kind = 'account';
+
+      CREATE TABLE matrix_calendar_private_clients.private_calendar_account_aliases (
+        app_id text NOT NULL
+          REFERENCES matrix_calendar_private_clients.private_calendar_clients (app_id),
+        alias text NOT NULL CHECK (alias ~ '^cal-[a-f0-9]{24}$'),
+        source_kind text NOT NULL CHECK (source_kind IN ('personal', 'room')),
+        room_id text,
+        calendar_id text NOT NULL,
+        canonical_path text NOT NULL,
+        native_owner text NOT NULL,
+        state text NOT NULL CHECK (state IN ('pending', 'created', 'present', 'removed')),
+        created_at timestamptz NOT NULL,
+        PRIMARY KEY (app_id, alias),
+        UNIQUE (app_id, canonical_path),
+        CHECK (
+          (source_kind = 'personal' AND room_id IS NULL)
+          OR (source_kind = 'room' AND room_id IS NOT NULL)
+        )
+      );
+
+      CREATE TABLE matrix_calendar_private_clients.room_subscription_policies (
+        room_id text NOT NULL,
+        calendar_id text NOT NULL,
+        enabled boolean NOT NULL,
+        updated_by text NOT NULL,
+        updated_at timestamptz NOT NULL,
+        PRIMARY KEY (room_id, calendar_id)
+      );
+    `,
+  },
 ];
 
 const latestMigrationVersion = Math.max(
@@ -159,13 +253,19 @@ function readRecord(
   const target =
     row.target_kind === 'personal' && row.owner_user_id !== null
       ? { target: 'personal' as const, calendarId: row.calendar_id }
-      : row.target_kind === 'room' && row.room_id !== null
-        ? {
-            target: 'room' as const,
-            roomId: row.room_id,
-            calendarId: row.calendar_id,
-          }
-        : undefined;
+      : row.target_kind === 'account' &&
+          row.owner_user_id === row.created_by &&
+          row.room_id === null &&
+          row.calendar_id === 'all' &&
+          row.canonical_path === `/${row.app_id}/`
+        ? { target: 'account' as const }
+        : row.target_kind === 'room' && row.room_id !== null
+          ? {
+              target: 'room' as const,
+              roomId: row.room_id,
+              calendarId: row.calendar_id,
+            }
+          : undefined;
 
   if (
     !APP_ID_PATTERN.test(row.app_id) ||
@@ -177,7 +277,7 @@ function readRecord(
     (target.target === 'room' && !isCanonicalMatrixRoomId(target.roomId)) ||
     (target.target === 'room' &&
       !CALENDAR_ID_PATTERN.test(target.calendarId)) ||
-    !isSafeCanonicalPath(row.canonical_path) ||
+    (target.target !== 'account' && !isSafeCanonicalPath(row.canonical_path)) ||
     (row.secret_verifier !== null && !HASH_PATTERN.test(row.secret_verifier)) ||
     !HASH_PATTERN.test(row.credential_epoch_hash) ||
     !isClientState(row.state) ||
@@ -265,12 +365,20 @@ function isSafeCanonicalPath(path: string): boolean {
   });
 }
 
-function targetColumns(target: PrivateCalendarClientTarget): {
-  targetKind: 'personal' | 'room';
+function targetColumns(target: PrivateCalendarClientRecordTarget): {
+  targetKind: 'personal' | 'room' | 'account';
   ownerUserId: string | null;
   roomId: string | null;
   calendarId: string;
 } {
+  if (target.target === 'account') {
+    return {
+      targetKind: 'account',
+      ownerUserId: null,
+      roomId: null,
+      calendarId: 'all',
+    };
+  }
   if (target.target === 'personal') {
     return {
       targetKind: 'personal',
@@ -291,7 +399,9 @@ function validateNewRecord(record: NewPrivateCalendarClientRecord): void {
   if (
     !APP_ID_PATTERN.test(record.appId) ||
     !isMatrixUserId(record.createdBy, true) ||
-    !isSafeCanonicalPath(record.canonicalPath) ||
+    (record.target.target === 'account'
+      ? record.canonicalPath !== `/${record.appId}/`
+      : !isSafeCanonicalPath(record.canonicalPath)) ||
     !HASH_PATTERN.test(record.secretVerifier) ||
     !HASH_PATTERN.test(record.credentialEpochHash) ||
     !(record.createdAt instanceof Date) ||
@@ -400,7 +510,10 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
 
       const roomId = columns.roomId;
       const ownerUserId =
-        record.target.target === 'personal' ? record.createdBy : null;
+        record.target.target === 'personal' ||
+        record.target.target === 'account'
+          ? record.createdBy
+          : null;
       const [countRow] = await transaction<{ count: number }[]>`
         SELECT COUNT(*)::int AS count
         FROM matrix_calendar_private_clients.private_calendar_clients
@@ -542,6 +655,182 @@ export class PostgresPrivateCalendarClientStore implements PrivateCalendarClient
     `;
     return row ? readRecord(row) : undefined;
   }
+
+  async listAccountsForUser(
+    userId: string,
+    now: Date,
+  ): Promise<readonly PrivateCalendarClientRecord[]> {
+    if (!isMatrixUserId(userId, true)) {
+      throw new Error('Invalid private calendar account owner');
+    }
+    await expireRows(this.sql, now);
+    const rows = await this.sql<PrivateCalendarClientRow[]>`
+      SELECT *
+      FROM matrix_calendar_private_clients.private_calendar_clients
+      WHERE target_kind = 'account'
+        AND owner_user_id = ${userId}
+      ORDER BY created_at DESC, app_id
+      LIMIT 64
+    `;
+    return Object.freeze(rows.map(readRecord));
+  }
+
+  async reserveAccountAlias(
+    alias: NewPrivateCalendarAccountAlias,
+  ): Promise<PrivateCalendarAccountAliasInsertResult> {
+    validateNewAlias(alias);
+    const roomId = alias.source.target === 'room' ? alias.source.roomId : null;
+    return this.sql.begin(async (transaction) => {
+      await transaction`SELECT pg_advisory_xact_lock(1464097347, 4)`;
+      const [account] = await transaction<PrivateCalendarClientRow[]>`
+        SELECT *
+        FROM matrix_calendar_private_clients.private_calendar_clients
+        WHERE app_id = ${alias.appId}
+          AND target_kind = 'account'
+          AND state IN ('pending', 'active')
+        FOR UPDATE
+      `;
+      if (!account) return { kind: 'unavailable' };
+
+      const [existing] = await transaction<PrivateCalendarAccountAliasRow[]>`
+        SELECT *
+        FROM matrix_calendar_private_clients.private_calendar_account_aliases
+        WHERE app_id = ${alias.appId}
+          AND canonical_path = ${alias.canonicalPath}
+      `;
+      if (existing) {
+        const parsed = readAlias(existing);
+        // A continuing calendar keeps its alias; never point it at another
+        // source even when the canonical path text repeats.
+        if (
+          !sameAccountSource(parsed.source, alias.source) ||
+          parsed.nativeOwner !== alias.nativeOwner
+        ) {
+          return { kind: 'unavailable' };
+        }
+        return { kind: 'exists', alias: parsed };
+      }
+
+      const [countRow] = await transaction<{ count: number }[]>`
+        SELECT COUNT(*)::int AS count
+        FROM matrix_calendar_private_clients.private_calendar_account_aliases
+        WHERE app_id = ${alias.appId}
+      `;
+      if (
+        !Number.isInteger(countRow?.count) ||
+        (countRow?.count ?? 0) >=
+          PRIVATE_CALENDAR_CLIENT_LIMITS.maxAliasesPerAccount
+      ) {
+        return { kind: 'capacity-reached' };
+      }
+
+      try {
+        const [row] = await transaction<PrivateCalendarAccountAliasRow[]>`
+          INSERT INTO matrix_calendar_private_clients.private_calendar_account_aliases (
+            app_id, alias, source_kind, room_id, calendar_id, canonical_path,
+            native_owner, state, created_at
+          ) VALUES (
+            ${alias.appId}, ${alias.alias}, ${alias.source.target}, ${roomId},
+            ${alias.source.calendarId}, ${alias.canonicalPath},
+            ${alias.nativeOwner}, 'pending', ${alias.createdAt}
+          )
+          RETURNING *
+        `;
+        return { kind: 'created', alias: readAlias(row) };
+      } catch (error) {
+        if (isUniqueViolation(error)) return { kind: 'unavailable' };
+        throw error;
+      }
+    });
+  }
+
+  async listAccountAliases(
+    appId: string,
+  ): Promise<readonly PrivateCalendarAccountAlias[]> {
+    if (!APP_ID_PATTERN.test(appId)) return Object.freeze([]);
+    const rows = await this.sql<PrivateCalendarAccountAliasRow[]>`
+      SELECT *
+      FROM matrix_calendar_private_clients.private_calendar_account_aliases
+      WHERE app_id = ${appId}
+      ORDER BY created_at, alias
+    `;
+    return Object.freeze(rows.map(readAlias));
+  }
+
+  async setAccountAliasState(
+    appId: string,
+    alias: string,
+    from: readonly PrivateCalendarAccountAliasState[],
+    to: PrivateCalendarAccountAliasState,
+  ): Promise<PrivateCalendarAccountAlias | undefined> {
+    if (
+      !APP_ID_PATTERN.test(appId) ||
+      !PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN.test(alias) ||
+      !isAliasState(to) ||
+      from.length === 0 ||
+      !from.every(isAliasState)
+    ) {
+      return undefined;
+    }
+    const [row] = await this.sql<PrivateCalendarAccountAliasRow[]>`
+      UPDATE matrix_calendar_private_clients.private_calendar_account_aliases
+      SET state = ${to}
+      WHERE app_id = ${appId}
+        AND alias = ${alias}
+        AND state = ANY(${this.sql.array([...from])})
+      RETURNING *
+    `;
+    return row ? readAlias(row) : undefined;
+  }
+
+  async getRoomSubscriptionPolicy(
+    roomId: string,
+    calendarId: string,
+  ): Promise<PrivateCalendarRoomSubscriptionPolicy> {
+    if (
+      !isCanonicalMatrixRoomId(roomId) ||
+      !CALENDAR_ID_PATTERN.test(calendarId)
+    ) {
+      throw new Error('Invalid room subscription policy target');
+    }
+    const [row] = await this.sql<RoomSubscriptionPolicyRow[]>`
+      SELECT *
+      FROM matrix_calendar_private_clients.room_subscription_policies
+      WHERE room_id = ${roomId}
+        AND calendar_id = ${calendarId}
+    `;
+    if (!row) return Object.freeze({ roomId, calendarId, enabled: false });
+    return readRoomPolicy(row);
+  }
+
+  async setRoomSubscriptionPolicy(
+    policy: Required<PrivateCalendarRoomSubscriptionPolicy>,
+  ): Promise<PrivateCalendarRoomSubscriptionPolicy> {
+    if (
+      !isCanonicalMatrixRoomId(policy.roomId) ||
+      !CALENDAR_ID_PATTERN.test(policy.calendarId) ||
+      typeof policy.enabled !== 'boolean' ||
+      !isMatrixUserId(policy.updatedBy, true) ||
+      !(policy.updatedAt instanceof Date) ||
+      !Number.isFinite(policy.updatedAt.getTime())
+    ) {
+      throw new Error('Invalid room subscription policy');
+    }
+    const [row] = await this.sql<RoomSubscriptionPolicyRow[]>`
+      INSERT INTO matrix_calendar_private_clients.room_subscription_policies (
+        room_id, calendar_id, enabled, updated_by, updated_at
+      ) VALUES (
+        ${policy.roomId}, ${policy.calendarId}, ${policy.enabled},
+        ${policy.updatedBy}, ${policy.updatedAt}
+      )
+      ON CONFLICT (room_id, calendar_id) DO UPDATE
+      SET enabled = EXCLUDED.enabled,
+          updated_by = EXCLUDED.updated_by,
+          updated_at = EXCLUDED.updated_at
+      RETURNING *
+    `;
+    return readRoomPolicy(row);
+  }
 }
 
 export class DisabledPrivateCalendarClientStore implements PrivateCalendarClientStore {
@@ -574,6 +863,138 @@ export class DisabledPrivateCalendarClientStore implements PrivateCalendarClient
   async markMapRemoved(): Promise<undefined> {
     return undefined;
   }
+
+  async listAccountsForUser(): Promise<readonly PrivateCalendarClientRecord[]> {
+    return Object.freeze([]);
+  }
+
+  async reserveAccountAlias(): Promise<PrivateCalendarAccountAliasInsertResult> {
+    return { kind: 'unavailable' };
+  }
+
+  async listAccountAliases(): Promise<readonly PrivateCalendarAccountAlias[]> {
+    return Object.freeze([]);
+  }
+
+  async setAccountAliasState(): Promise<undefined> {
+    return undefined;
+  }
+
+  async getRoomSubscriptionPolicy(
+    roomId: string,
+    calendarId: string,
+  ): Promise<PrivateCalendarRoomSubscriptionPolicy> {
+    return Object.freeze({ roomId, calendarId, enabled: false });
+  }
+
+  async setRoomSubscriptionPolicy(): Promise<PrivateCalendarRoomSubscriptionPolicy> {
+    throw new Error('Private calendar client store is disabled');
+  }
+}
+
+function isAliasState(
+  value: string,
+): value is PrivateCalendarAccountAliasState {
+  return (
+    value === 'pending' ||
+    value === 'created' ||
+    value === 'present' ||
+    value === 'removed'
+  );
+}
+
+function sameAccountSource(
+  left: PrivateCalendarAccountAlias['source'],
+  right: PrivateCalendarAccountAlias['source'],
+): boolean {
+  return (
+    left.target === right.target &&
+    left.calendarId === right.calendarId &&
+    (left.target === 'personal' ||
+      (right.target === 'room' && left.roomId === right.roomId))
+  );
+}
+
+function validateNewAlias(alias: NewPrivateCalendarAccountAlias): void {
+  if (
+    !APP_ID_PATTERN.test(alias.appId) ||
+    !PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN.test(alias.alias) ||
+    !isSafeCanonicalPath(alias.canonicalPath) ||
+    !alias.nativeOwner ||
+    alias.nativeOwner.length > 255 ||
+    !(alias.createdAt instanceof Date) ||
+    !Number.isFinite(alias.createdAt.getTime()) ||
+    (alias.source.target === 'personal' &&
+      !isPersonalTargetPath(alias.source.calendarId, alias.canonicalPath)) ||
+    (alias.source.target === 'room' &&
+      (!isCanonicalMatrixRoomId(alias.source.roomId) ||
+        !CALENDAR_ID_PATTERN.test(alias.source.calendarId)))
+  ) {
+    throw new Error('Invalid private calendar account alias');
+  }
+}
+
+function readAlias(
+  row: PrivateCalendarAccountAliasRow,
+): PrivateCalendarAccountAlias {
+  const createdAt = toDate(row.created_at);
+  const source =
+    row.source_kind === 'personal' && row.room_id === null
+      ? { target: 'personal' as const, calendarId: row.calendar_id }
+      : row.source_kind === 'room' && row.room_id !== null
+        ? {
+            target: 'room' as const,
+            roomId: row.room_id,
+            calendarId: row.calendar_id,
+          }
+        : undefined;
+  if (
+    !APP_ID_PATTERN.test(row.app_id) ||
+    !PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN.test(row.alias) ||
+    !source ||
+    !isSafeCanonicalPath(row.canonical_path) ||
+    (source.target === 'personal' &&
+      !isPersonalTargetPath(source.calendarId, row.canonical_path)) ||
+    (source.target === 'room' &&
+      (!isCanonicalMatrixRoomId(source.roomId) ||
+        !CALENDAR_ID_PATTERN.test(source.calendarId))) ||
+    !row.native_owner ||
+    !isAliasState(row.state) ||
+    !createdAt
+  ) {
+    throw new Error('Invalid private calendar account alias in store');
+  }
+  return Object.freeze({
+    appId: row.app_id,
+    alias: row.alias,
+    source,
+    canonicalPath: row.canonical_path,
+    nativeOwner: row.native_owner,
+    state: row.state,
+    createdAt,
+  });
+}
+
+function readRoomPolicy(
+  row: RoomSubscriptionPolicyRow,
+): PrivateCalendarRoomSubscriptionPolicy {
+  const updatedAt = toDate(row.updated_at);
+  if (
+    !isCanonicalMatrixRoomId(row.room_id) ||
+    !CALENDAR_ID_PATTERN.test(row.calendar_id) ||
+    typeof row.enabled !== 'boolean' ||
+    !isMatrixUserId(row.updated_by, true) ||
+    !updatedAt
+  ) {
+    throw new Error('Invalid room subscription policy in store');
+  }
+  return Object.freeze({
+    roomId: row.room_id,
+    calendarId: row.calendar_id,
+    enabled: row.enabled,
+    updatedBy: row.updated_by,
+    updatedAt,
+  });
 }
 
 async function expireRows(sql: Sql, now: Date, appId?: string): Promise<void> {

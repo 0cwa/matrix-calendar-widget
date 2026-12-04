@@ -37,6 +37,11 @@ export class CalendarGatewayRoomCapabilityDto {
   @IsBoolean()
   canManagePrivateClients?: boolean;
 
+  /** Advisory: read-only multi-calendar accounts are enabled (ADR049). */
+  @IsOptional()
+  @IsBoolean()
+  canUsePrivateCalendarAccount?: boolean;
+
   constructor(
     calendarId: string,
     canReadEvents: boolean,
@@ -44,6 +49,7 @@ export class CalendarGatewayRoomCapabilityDto {
     canManageReminders: boolean,
     canManagePublicFeed?: boolean,
     canManagePrivateClients?: boolean,
+    canUsePrivateCalendarAccount?: boolean,
   ) {
     this.calendarId = calendarId;
     this.canReadEvents = canReadEvents;
@@ -53,6 +59,8 @@ export class CalendarGatewayRoomCapabilityDto {
       this.canManagePublicFeed = canManagePublicFeed;
     if (canManagePrivateClients !== undefined)
       this.canManagePrivateClients = canManagePrivateClients;
+    if (canUsePrivateCalendarAccount !== undefined)
+      this.canUsePrivateCalendarAccount = canUsePrivateCalendarAccount;
   }
 }
 

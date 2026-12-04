@@ -68,6 +68,7 @@ describe('private CalDAV DAV gateway', () => {
   let policy: {
     authenticate: jest.Mock;
     authorizeDavRequest: jest.Mock;
+    activeAccount: jest.Mock;
   };
 
   beforeAll(async () => {
@@ -75,6 +76,7 @@ describe('private CalDAV DAV gateway', () => {
     policy = {
       authenticate: jest.fn().mockResolvedValue(true),
       authorizeDavRequest: jest.fn().mockResolvedValue(true),
+      activeAccount: jest.fn().mockResolvedValue(undefined),
     };
     const gateway = new PrivateCalendarClientDavGateway(
       {

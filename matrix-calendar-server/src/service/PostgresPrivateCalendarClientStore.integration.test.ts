@@ -46,6 +46,8 @@ const appIds = {
   expiredPending: `mcwpc~${'6'.repeat(48)}`,
   bootstrapExpires: `mcwpc~${'8'.repeat(48)}`,
 };
+const accountAppId = `mcwpc~${'9'.repeat(48)}`;
+const accountRoomId = '!private-client-store-test:example.test';
 const now = new Date('2026-10-21T12:00:00.000Z');
 const clientSecret = Buffer.alloc(32, 0x73).toString('base64url');
 const epochKey = Buffer.alloc(32, 0x61);
@@ -150,8 +152,16 @@ describeWithDatabase('PostgresPrivateCalendarClientStore integration', () => {
     await store.migrate();
     if (!verifyRestoredDump) {
       await sql`
+        DELETE FROM matrix_calendar_private_clients.private_calendar_account_aliases
+        WHERE app_id = ${accountAppId}
+      `;
+      await sql`
+        DELETE FROM matrix_calendar_private_clients.room_subscription_policies
+        WHERE room_id = ${accountRoomId}
+      `;
+      await sql`
         DELETE FROM matrix_calendar_private_clients.private_calendar_clients
-        WHERE app_id = ANY(${Object.values(appIds)}::text[])
+        WHERE app_id = ANY(${[...Object.values(appIds), accountAppId]}::text[])
       `;
     }
     initialized = true;
@@ -398,5 +408,110 @@ describeWithDatabase('PostgresPrivateCalendarClientStore integration', () => {
     expect(await store.createPending(makeRecord(appIds.revoked))).toEqual({
       kind: 'id-collision',
     });
+  });
+
+  it('stores read-only accounts, stable aliases, and default-off room export', async () => {
+    if (verifyRestoredDump) return;
+    const account = {
+      appId: accountAppId,
+      createdBy: owner,
+      target: { target: 'account' as const },
+      canonicalPath: `/${accountAppId}/`,
+      secretVerifier: privateCalendarClientSecretVerifier(
+        accountAppId,
+        clientSecret,
+      ),
+      credentialEpochHash: epochHash,
+      createdAt: now,
+      expiresAt: new Date(
+        now.getTime() + PRIVATE_CALENDAR_CLIENT_LIMITS.credentialLifetimeMs,
+      ),
+    };
+    expect(await store.createPending(account)).toEqual({ kind: 'created' });
+    await store.beginBootstrap(accountAppId, now);
+    expect(await store.activate(accountAppId, now)).toMatchObject({
+      target: { target: 'account' },
+      state: 'active',
+    });
+    expect(
+      (await store.listAccountsForUser(owner, now)).map((row) => row.appId),
+    ).toEqual([accountAppId]);
+
+    const personal = {
+      appId: accountAppId,
+      alias: `cal-${'a'.repeat(24)}`,
+      source: target,
+      canonicalPath: `/${localpart}/personal/`,
+      nativeOwner: localpart,
+      createdAt: now,
+    };
+    const reserved = await store.reserveAccountAlias(personal);
+    expect(reserved).toMatchObject({
+      kind: 'created',
+      alias: { state: 'pending' },
+    });
+    // The same canonical collection keeps its first alias.
+    expect(
+      await store.reserveAccountAlias({
+        ...personal,
+        alias: `cal-${'b'.repeat(24)}`,
+      }),
+    ).toMatchObject({ kind: 'exists', alias: { alias: personal.alias } });
+    expect(
+      await store.setAccountAliasState(
+        accountAppId,
+        personal.alias,
+        ['created'],
+        'present',
+      ),
+    ).toBeUndefined();
+    await store.setAccountAliasState(
+      accountAppId,
+      personal.alias,
+      ['pending'],
+      'created',
+    );
+    expect(
+      await store.setAccountAliasState(
+        accountAppId,
+        personal.alias,
+        ['created'],
+        'present',
+      ),
+    ).toMatchObject({ state: 'present' });
+
+    expect(
+      await store.getRoomSubscriptionPolicy(accountRoomId, 'team'),
+    ).toEqual({ roomId: accountRoomId, calendarId: 'team', enabled: false });
+    await store.setRoomSubscriptionPolicy({
+      roomId: accountRoomId,
+      calendarId: 'team',
+      enabled: true,
+      updatedBy: owner,
+      updatedAt: now,
+    });
+    expect(
+      await store.getRoomSubscriptionPolicy(accountRoomId, 'team'),
+    ).toMatchObject({ enabled: true, updatedBy: owner });
+
+    const reopened = new PostgresPrivateCalendarClientStore(sql);
+    expect(await reopened.listAccountAliases(accountAppId)).toEqual([
+      expect.objectContaining({ alias: personal.alias, state: 'present' }),
+    ]);
+    expect(await reopened.revoke(accountAppId, now)).toMatchObject({
+      state: 'revoked',
+      target: { target: 'account' },
+    });
+    expect(
+      await reopened.reserveAccountAlias({
+        ...personal,
+        alias: `cal-${'c'.repeat(24)}`,
+        canonicalPath: `/${localpart}/other/`,
+        source: {
+          target: 'personal',
+          calendarId: `http://radicale.example.test/${localpart}/other/`,
+        },
+      }),
+    ).toEqual({ kind: 'unavailable' });
   });
 });

@@ -334,6 +334,9 @@ function createConfiguration() {
       process.env.MATRIX_CALENDAR_PRIVATE_CLIENTS_ENABLED,
       false,
     ),
+    private_calendar_accounts_enabled:
+      toBoolean(process.env.MATRIX_CALENDAR_PRIVATE_CLIENTS_ENABLED, false) &&
+      toBoolean(process.env.MATRIX_CALENDAR_PRIVATE_ACCOUNTS_ENABLED, false),
     private_calendar_client_origin: optionalEnvironmentValue(
       process.env.MATRIX_CALENDAR_PRIVATE_CLIENT_ORIGIN,
     ),
@@ -508,6 +511,7 @@ export const ValidationSchema = Joi.object({
     .pattern(/^[A-Za-z0-9_-]{43}$/u),
   MATRIX_CALENDAR_PUBLIC_FEED_SIGNING_KEY_FILE: Joi.string().empty(''),
   MATRIX_CALENDAR_PRIVATE_CLIENTS_ENABLED: Joi.boolean().default(false),
+  MATRIX_CALENDAR_PRIVATE_ACCOUNTS_ENABLED: Joi.boolean().default(false),
   MATRIX_CALENDAR_PRIVATE_CLIENT_ORIGIN: publicCalendarFeedOriginSchema,
   MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_URL: Joi.string()
     .empty('')

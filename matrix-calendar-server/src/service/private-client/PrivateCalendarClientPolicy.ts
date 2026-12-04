@@ -17,12 +17,18 @@
 import type { MatrixClient } from 'matrix-bot-sdk';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IAppConfiguration } from '../../IAppConfiguration';
-import type {
-  PrivateCalendarClientRecord,
-  PrivateCalendarClientStore,
+import {
+  PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN,
+  type PrivateCalendarAccountAlias,
+  type PrivateCalendarClientRecord,
+  type PrivateCalendarClientStore,
 } from '../../model/IPrivateCalendarClientStore';
 import type { MatrixCalendarAuthorizationFactory } from '../MatrixCalendarAuthorization';
 import type { RoomCalendarCalDavAccess } from '../RoomCalendarCalDavAccess';
+import {
+  type AccountEligibilityMemo,
+  PrivateCalendarAccountEligibility,
+} from './PrivateCalendarAccountEligibility';
 import {
   PRIVATE_CALENDAR_CLIENT_APP_ID_PATTERN,
   privateCalendarClientSecretVerifier,
@@ -41,6 +47,8 @@ const CLIENT_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
 /** Current credential and Matrix-policy checks shared by the callback and DAV gateways. */
 export class PrivateCalendarClientPolicy {
+  private readonly accountEligibility: PrivateCalendarAccountEligibility;
+
   constructor(
     private readonly appConfig: IAppConfiguration,
     private readonly store: PrivateCalendarClientStore,
@@ -48,7 +56,13 @@ export class PrivateCalendarClientPolicy {
     private readonly matrixClient: MatrixClient,
     private readonly roomCalendarCalDavAccess: RoomCalendarCalDavAccess,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.accountEligibility = new PrivateCalendarAccountEligibility(
+      store,
+      matrixClient,
+      roomCalendarCalDavAccess,
+    );
+  }
 
   async authenticate(username: unknown, password: unknown): Promise<boolean> {
     if (
@@ -75,6 +89,7 @@ export class PrivateCalendarClientPolicy {
 
       const supplied = privateCalendarClientSecretVerifier(username, password);
       if (!constantTimeHexEqual(record.secretVerifier, supplied)) return false;
+      if (record.target.target === 'account') return this.accountsEnabled();
 
       if (record.target.target === 'room') {
         const current = await this.currentPolicy(record);
@@ -107,6 +122,9 @@ export class PrivateCalendarClientPolicy {
         !this.hasCurrentEpoch(record)
       ) {
         return '';
+      }
+      if (record.target.target === 'account') {
+        return await this.accountRights(record, path);
       }
       const pathKind = radicalePathKind(record, path);
       if (
@@ -152,6 +170,7 @@ export class PrivateCalendarClientPolicy {
     appId: string,
     method: PrivateCalendarClientDavMethod,
     scope: PrivateCalendarClientDavScope,
+    accountAlias?: string,
   ): Promise<boolean> {
     if (
       !this.enabled() ||
@@ -163,6 +182,16 @@ export class PrivateCalendarClientPolicy {
     try {
       const record = await this.activeRecord(appId);
       if (!record) return false;
+      if (record.target.target === 'account') {
+        return await this.authorizeAccountDavRequest(
+          record,
+          method,
+          scope,
+          accountAlias,
+        );
+      }
+      // Single-calendar credentials only use the fixed `calendar` alias.
+      if (accountAlias !== undefined) return false;
       const current = await this.currentPolicy(record);
       if (!current.read) return false;
 
@@ -175,6 +204,119 @@ export class PrivateCalendarClientPolicy {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Current account record when the credential is an active multi-calendar
+   * account; used by the DAV gateway for discovery reconciliation.
+   */
+  async activeAccount(
+    appId: string,
+  ): Promise<PrivateCalendarClientRecord | undefined> {
+    if (
+      !this.enabled() ||
+      !this.accountsEnabled() ||
+      !PRIVATE_CALENDAR_CLIENT_APP_ID_PATTERN.test(appId)
+    ) {
+      return undefined;
+    }
+    try {
+      const record = await this.activeRecord(appId);
+      return record?.target.target === 'account' ? record : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Aliases that discovery may list right now: accepted (`present`) and
+   * currently eligible. Any failure yields an empty set.
+   */
+  async discoverableAccountAliases(
+    appId: string,
+  ): Promise<ReadonlySet<string>> {
+    const record = await this.activeAccount(appId);
+    if (!record) return new Set();
+    try {
+      const aliases = await this.store.listAccountAliases(appId);
+      const memo: AccountEligibilityMemo = new Map();
+      const allowed = await Promise.all(
+        aliases.map(async (alias) =>
+          alias.state === 'present' &&
+          (await this.accountEligibility.isAliasEligible(record, alias, memo))
+            ? alias.alias
+            : undefined,
+        ),
+      );
+      return new Set(allowed.filter((alias) => alias !== undefined));
+    } catch {
+      return new Set();
+    }
+  }
+
+  private async authorizeAccountDavRequest(
+    record: PrivateCalendarClientRecord,
+    method: PrivateCalendarClientDavMethod,
+    scope: PrivateCalendarClientDavScope,
+    accountAlias: string | undefined,
+  ): Promise<boolean> {
+    if (!this.accountsEnabled()) return false;
+    // The account is read-only regardless of the source's write policy.
+    if (method === 'PUT' || method === 'DELETE') return false;
+    if (scope === 'principal') {
+      return (
+        accountAlias === undefined &&
+        (method === 'OPTIONS' || method === 'PROPFIND')
+      );
+    }
+    if (
+      accountAlias === undefined ||
+      !PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN.test(accountAlias)
+    ) {
+      return false;
+    }
+    const alias = await this.findAlias(record.appId, accountAlias);
+    if (!alias || alias.state !== 'present') return false;
+    return this.accountEligibility.isAliasEligible(record, alias);
+  }
+
+  private async accountRights(
+    record: PrivateCalendarClientRecord,
+    inputPath: string,
+  ): Promise<string> {
+    if (!this.accountsEnabled()) return '';
+    const kind = accountPathKind(record.appId, inputPath);
+    if (!kind) return '';
+    if (record.state === 'pending') {
+      if (record.mapState !== 'pending' && record.mapState !== 'bootstrap') {
+        return '';
+      }
+      if (kind.kind === 'principal') {
+        return record.mapState === 'pending' ? 'R' : 'RWdD';
+      }
+    } else if (record.state !== 'active' || record.mapState !== 'present') {
+      return '';
+    } else if (kind.kind === 'principal') {
+      return 'R';
+    }
+    if (kind.kind !== 'alias-collection') return '';
+    // Map creation checks the app user's read right on the alias path. Grant
+    // it only for this account's own reserved alias of an eligible source;
+    // mapped resource reads run as the owner and are scoped by the gateway.
+    const alias = await this.findAlias(record.appId, kind.alias);
+    if (!alias || alias.state === 'removed') return '';
+    return (await this.accountEligibility.isAliasEligible(record, alias))
+      ? 'r'
+      : '';
+  }
+
+  private async findAlias(
+    appId: string,
+    alias: string,
+  ): Promise<PrivateCalendarAccountAlias | undefined> {
+    const aliases = await this.store.listAccountAliases(appId);
+    const found = aliases.filter((candidate) => candidate.alias === alias);
+    return found.length === 1 ? found[0] : undefined;
   }
 
   private async activeRecord(
@@ -198,6 +340,9 @@ export class PrivateCalendarClientPolicy {
     if (record.target.target === 'personal') {
       return { read: true, write: true };
     }
+    // Accounts never use the single-calendar policy path.
+    if (record.target.target === 'account')
+      return { read: false, write: false };
 
     const membership = await this.currentMembership(record);
     if (membership === 'left') {
@@ -240,7 +385,8 @@ export class PrivateCalendarClientPolicy {
   private async currentMembership(
     record: PrivateCalendarClientRecord,
   ): Promise<'joined' | 'left' | 'unknown'> {
-    if (record.target.target !== 'room') return 'joined';
+    if (record.target.target === 'personal') return 'joined';
+    if (record.target.target !== 'room') return 'unknown';
     try {
       const members = await this.matrixClient.getJoinedRoomMembers(
         record.target.roomId,
@@ -268,6 +414,10 @@ export class PrivateCalendarClientPolicy {
     }
     const current = createHash('sha256').update(key).digest('hex');
     return constantTimeHexEqual(record.credentialEpochHash, current);
+  }
+
+  private accountsEnabled(): boolean {
+    return this.appConfig.private_calendar_accounts_enabled === true;
   }
 
   private enabled(): boolean {
@@ -319,6 +469,37 @@ function radicalePathKind(
     return isOneSafeResourcePath(path.slice(canonicalPath.length))
       ? 'canonical'
       : undefined;
+  }
+  return undefined;
+}
+
+function accountPathKind(
+  appId: string,
+  inputPath: string,
+):
+  | Readonly<{ kind: 'principal' }>
+  | Readonly<{ kind: 'alias-collection'; alias: string }>
+  | undefined {
+  if (
+    inputPath.includes('?') ||
+    inputPath.includes('#') ||
+    inputPath.includes('\\') ||
+    inputPath.includes('%')
+  ) {
+    return undefined;
+  }
+  const path = inputPath.startsWith('/') ? inputPath : `/${inputPath}`;
+  if (path === `/${appId}` || path === `/${appId}/`) {
+    return { kind: 'principal' };
+  }
+  const segments = path.split('/');
+  if (
+    segments[0] === '' &&
+    segments[1] === appId &&
+    PRIVATE_CALENDAR_ACCOUNT_ALIAS_PATTERN.test(segments[2] ?? '') &&
+    (segments.length === 3 || (segments.length === 4 && segments[3] === ''))
+  ) {
+    return { kind: 'alias-collection', alias: segments[2] };
   }
   return undefined;
 }

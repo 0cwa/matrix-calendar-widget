@@ -24,6 +24,7 @@ import {
 import { IUserContext } from '../model/IUserContext';
 import { GatewayAccessService } from './GatewayAccessService';
 import { MatrixCalendarAuthorizationFactory } from './MatrixCalendarAuthorization';
+import { PrivateCalendarAccountService } from './private-client/PrivateCalendarAccountService';
 import { PrivateCalendarClientService } from './private-client/PrivateCalendarClientService';
 import { PublicCalendarFeedService } from './public-feed/PublicCalendarFeedService';
 
@@ -36,6 +37,8 @@ export class GatewayContextService {
     private readonly gatewayAccessService: GatewayAccessService,
     @Optional() private readonly publicFeed?: PublicCalendarFeedService,
     @Optional() private readonly privateClient?: PrivateCalendarClientService,
+    @Optional()
+    private readonly privateAccounts?: PrivateCalendarAccountService,
   ) {}
 
   async getContext(
@@ -119,6 +122,8 @@ export class GatewayContextService {
         canManageReminders,
         canManagePublicFeed,
         canManagePrivateClients,
+        // Advisory: the account endpoints recheck the gate and membership.
+        this.privateAccounts ? this.privateAccounts.isAvailable() : undefined,
       ),
     );
   }
