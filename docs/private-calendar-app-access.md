@@ -52,7 +52,10 @@ is read-only; make changes in Matrix. When you join a room whose calendar is
 shared, or leave one, the app's next sync adds or removes that calendar. A
 personal calendar you create in another app appears after you open the widget
 and choose **Add new calendars**. Calendar managers turn syncing on or off for
-their room in the same dialog; it is off by default.
+their room in the same dialog; it is off by default. If the operator changes
+which calendar a room uses, syncing for that room turns off, even if the room
+later returns to its earlier calendar, until a calendar manager turns it on
+again.
 
 Each connected app has its own account, which expires after 90 days.
 **Replace password** issues new details and stops the old ones. **Stop
@@ -69,6 +72,8 @@ following, using test accounts:
 - refused writes
 - removal after leaving a room, disabling sharing, rebinding a room, or
   revoking the account
+- sharing that stays off after a room is rebound and then bound back to its
+  earlier calendar across gateway restarts, until a manager enables it again
 - refused malformed and cross-account paths, and denial during a transient
   Matrix or database failure
 - one setup through a link and one manual setup in real calendar apps

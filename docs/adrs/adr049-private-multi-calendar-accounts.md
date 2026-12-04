@@ -36,11 +36,23 @@ The single-calendar flow and its read-write credentials remain unchanged. Invita
 The Matrix user who creates an account owns it. Only that user can list, refresh, or revoke it. An account can expose two kinds of source:
 
 - **Personal calendars**: direct children of the owner's own Radicale home that advertise VEVENT. The owner's validated, request-scoped OpenID proof enrolls them at creation. A later widget refresh enrolls calendars created after that. The account stores no Matrix proof or token. A calendar created by another route appears after the owner next opens the widget and refreshes the account.
-- **Room calendars**: the exact ready binding of a room in which the owner is currently joined, and only when a calendar manager of that room has enabled external subscriptions. The default is off. That per-room policy is app-owned metadata, changed only after a fresh manage-power check. A matching name or roster row never grants access.
+- **Room calendars**: the exact ready binding of a room in which the owner is currently joined, and only when a calendar manager of that room has enabled external subscriptions for the room's current binding generation (see below). The default is off. That per-room policy is app-owned metadata, changed only after a fresh manage-power check. A matching name or roster row never grants access.
+
+### Binding generations
+
+A manager's opt-in covers one continuous binding of a room to a calendar, not the room ID and calendar ID as such. Static bindings come from operator configuration and can change while the gateway is stopped, including a move away and back to the same calendar. A policy keyed only by room and calendar ID would then switch an earlier opt-in, and with it the earlier aliases, back on.
+
+The store therefore keeps one row per bound room with a generation number drawn from a database sequence, so a number is never reused. Each policy row records the generation under which it was written. A policy counts as enabled only when its generation equals the room's current generation for the same calendar. Rows without a generation (written before schema version 4) count as off.
+
+- **Static bindings.** Before the store is handed to any service, gateway startup reconciles the configured static bindings in one transaction. A room whose calendar changed, a room that is no longer configured, and a room that replaced a dynamic row each lose their row. Rooms without a matching row get a new generation. If reconciliation fails, startup fails like a failed migration, so no process with private clients enabled runs with a static binding the store has not recorded. Restarting with an unchanged configuration keeps the generation and therefore the opt-in.
+- **Dynamic bindings** are append-only and cannot be rebound. A dynamic room gets its generation when a manager first sets its policy. Startup reconciliation drops a dynamic row only if a static binding claims its room or calendar.
+- Starting a new generation can only switch earlier opt-ins off. After a move away and back, a manager has to enable syncing again before any alias for that room works.
 
 ### Aliases
 
-Each source gets one alias, `/<appId>/cal-<96 random bits>/`. It is a Radicale map created by the canonical owner with permission `r`, so Radicale itself refuses writes. The store keeps one alias per canonical collection for each account. A calendar that continues under the same binding keeps its alias. An alias is never pointed at a different source. A rebound room yields a new canonical path and therefore a new alias. The old alias then stays denied.
+Each source gets one alias, `/<appId>/cal-<96 random bits>/`. It is a Radicale map created by the canonical owner with permission `r`, so Radicale itself refuses writes. The store keeps one alias per canonical collection for each account. A calendar that continues under the same binding keeps its alias. An alias is never pointed at a different source.
+
+A room calendar's canonical path depends only on its calendar ID. A room rebound to another calendar therefore gets a new canonical path and a new alias, and its old alias is denied while the binding differs. If the room is later bound back to the earlier calendar, the old alias names the current binding again. The alias does not stop it from working again; the room's opt-in does. That opt-in belongs to an earlier binding generation, so the alias stays denied until a manager enables syncing for the new generation.
 
 Alias states are `pending`, `created`, `present`, and `removed`:
 
@@ -73,5 +85,7 @@ Leaving one room denies that alias only. Unlike an ADR046 room credential, the a
 - Discovery and every resource read cost current Matrix membership lookups for each room source involved. The pilot scale of at most 32 bindings keeps this bounded.
 - The room-scan throttle, locks, and the ADR046 callback nonce cache are process-local. The single-replica requirement of ADR046 continues to apply.
 - A personal calendar created outside the widget is delayed until the next widget refresh.
-- Store schema version 3 adds the `account` target kind, the alias table, and the room subscription policy table. Older gateways refuse a newer schema. Roll back by turning the gate off. Account rows can stay; they authenticate nothing while the gate is off.
+- Store schema version 3 adds the `account` target kind, the alias table, and the room subscription policy table. Version 4 adds the room binding generation table and the policy's generation column. Older gateways refuse a newer schema. Roll back by turning the gate off. Account rows can stay; they authenticate nothing while the gate is off.
+- Changing a static binding, even back to an earlier calendar, switches that room's external syncing off until a manager enables it again.
+- Generations record only the configurations under which the gateway starts with private clients enabled (`MATRIX_CALENDAR_PRIVATE_CLIENTS_ENABLED` and its database). A configuration the gateway never starts with in that mode leaves no record anywhere the gateway can read, so a move away and back made entirely within such a period cannot be detected. In that period no account credential works, no policy can be set, and the store's tables do not change. Room calendars do stay readable in the widget under the intermediate binding.
 - Before release, the following still need to be checked: the composite Rights and discovery filtering against the pinned Radicale image, the [acceptance checks](../private-calendar-app-access.md#one-account-for-all-calendars), and the final access policy agreed with the maintainers.
