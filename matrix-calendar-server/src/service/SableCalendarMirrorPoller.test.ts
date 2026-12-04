@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { SableCalendarMirrorPair } from './SableCalendarMirror';
 import { SableCalendarMirrorPoller } from './SableCalendarMirrorPoller';
 
 describe('SableCalendarMirrorPoller', () => {
@@ -63,6 +64,15 @@ describe('SableCalendarMirrorPoller', () => {
       sourceRoomId: '!dest:example.org',
       destinationRoomId: '!dest:example.org',
     };
+    const secondPair = {
+      sourceRoomId: '!second:example.org',
+      destinationRoomId: '!second:example.org',
+    };
+    const source = { authoritative: true, events: [] };
+    let finishFirstRead = () => {};
+    const firstRead = new Promise<typeof source>((resolve) => {
+      finishFirstRead = () => resolve(source);
+    });
     const port = {
       inspectRooms: jest.fn(async () => ({
         destinationRoomType: 'chat.commet.calendar',
@@ -80,19 +90,31 @@ describe('SableCalendarMirrorPoller', () => {
       })),
       withRoomLock: jest.fn(async (_pair, action) => action()),
       findPublishedEvent: jest.fn(async () => undefined),
-      readCanonicalSource: jest.fn(async () => ({
-        authoritative: true,
-        events: [],
-      })),
+      readCanonicalSource: jest
+        .fn(async (_pair: SableCalendarMirrorPair) => source)
+        .mockReturnValueOnce(firstRead),
       listOwnedProjections: jest.fn(async () => []),
     };
-    const poller = new SableCalendarMirrorPoller([pair], port as never, 30_000);
+    const poller = new SableCalendarMirrorPoller(
+      [pair, secondPair],
+      port as never,
+      30_000,
+    );
     poller.onModuleInit();
-    await jest.advanceTimersByTimeAsync(0);
-    expect(port.inspectRooms).toHaveBeenCalledTimes(1);
-    await jest.advanceTimersByTimeAsync(30_000);
-    expect(port.inspectRooms).toHaveBeenCalledTimes(2);
-    await poller.onModuleDestroy();
-    jest.useRealTimers();
+    const polledRooms = () =>
+      port.readCanonicalSource.mock.calls.map(([room]) => room);
+    try {
+      await jest.advanceTimersByTimeAsync(0);
+      expect(polledRooms()).toEqual([pair]);
+      finishFirstRead();
+      await jest.advanceTimersByTimeAsync(29_999);
+      expect(polledRooms()).toEqual([pair, secondPair]);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(polledRooms()).toEqual([pair, secondPair, pair, secondPair]);
+    } finally {
+      finishFirstRead();
+      await poller.onModuleDestroy();
+      jest.useRealTimers();
+    }
   });
 });
