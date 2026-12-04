@@ -266,6 +266,7 @@ describe('read-only multi-calendar account provisioning', () => {
     href: string;
     displayName: string;
     components: string[];
+    ownerUrl?: string;
   }[];
   let appConfig: IAppConfiguration;
   let service: PrivateCalendarAccountService;
@@ -288,11 +289,13 @@ describe('read-only multi-calendar account provisioning', () => {
         href: `${RADICALE}/alice/personal/`,
         displayName: 'Personal',
         components: ['VEVENT'],
+        ownerUrl: `${RADICALE}/alice/`,
       },
       {
         href: `${RADICALE}/alice/tasks/`,
         displayName: 'Tasks',
         components: ['VTODO'],
+        ownerUrl: `${RADICALE}/alice/`,
       },
     ];
     jest.mocked(CalDavDiscoveryClient).mockImplementation(
@@ -461,6 +464,7 @@ describe('read-only multi-calendar account provisioning', () => {
       href: `${RADICALE}/alice/work/`,
       displayName: 'Work',
       components: ['VEVENT'],
+      ownerUrl: `${RADICALE}/alice/`,
     });
     await service.refresh(userContext, proof, created.username, ORG);
     const work = () =>
@@ -472,6 +476,40 @@ describe('read-only multi-calendar account provisioning', () => {
       basic(created.username, created.secret),
     );
     expect(work()?.state).toBe('present');
+  });
+
+  it('never enrolls an incoming share listed in the owner home as personal', async () => {
+    // Radicale 3.8 lists an accepted map share as a direct child of the
+    // recipient's home and reports an empty DAV:owner for it.
+    personalCalendars.push(
+      {
+        href: `${RADICALE}/alice/from-bob/`,
+        displayName: 'bob/private',
+        components: ['VEVENT'],
+      },
+      {
+        href: `${RADICALE}/alice/spoofed/`,
+        displayName: 'Other owner',
+        components: ['VEVENT'],
+        ownerUrl: `${RADICALE}/bob/`,
+      },
+    );
+    const overview = await service.overview(userContext, proof, ORG);
+    expect(overview.sources.map((source) => source.name)).not.toEqual(
+      expect.arrayContaining(['bob/private', 'Other owner']),
+    );
+    const created = await service.create(userContext, proof, ORG);
+    const paths = store.aliases
+      .filter((alias) => alias.appId === created.username)
+      .map((alias) => alias.canonicalPath);
+    expect(paths).toContain('/alice/personal/');
+    expect(paths).not.toContain('/alice/from-bob/');
+    expect(paths).not.toContain('/alice/spoofed/');
+    expect(
+      radicale.maps.some((map) =>
+        ['/alice/from-bob/', '/alice/spoofed/'].includes(map.PathMapped),
+      ),
+    ).toBe(false);
   });
 
   it('keeps an existing alias stable for a continuing calendar', async () => {

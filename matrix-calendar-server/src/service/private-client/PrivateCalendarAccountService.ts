@@ -615,12 +615,16 @@ export class PrivateCalendarAccountService implements PrivateCalendarAccountDisc
       } catch {
         continue;
       }
+      // Radicale lists accepted incoming map shares as direct children of
+      // the recipient's home and reports an empty DAV:owner for them. Only a
+      // collection whose owner is this user's own principal is personal.
       if (
         !isOwnPersonalCollection(
           userContext.userId,
           url.pathname,
           owner.localpart,
-        )
+        ) ||
+        !isOwnPrincipalUrl(base, calendar.ownerUrl, owner.localpart)
       ) {
         continue;
       }
@@ -1007,4 +1011,28 @@ function sanitizeName(value: unknown): string | undefined {
     .trim();
   /* eslint-enable no-control-regex */
   return sanitized || undefined;
+}
+
+/** True when a discovered DAV:owner is exactly this user's Radicale home. */
+function isOwnPrincipalUrl(
+  base: URL,
+  ownerUrl: string | undefined,
+  localpart: string,
+): boolean {
+  if (!ownerUrl) return false;
+  try {
+    const url = new URL(ownerUrl);
+    const segments = url.pathname.split('/');
+    return (
+      url.origin === base.origin &&
+      !url.search &&
+      !url.hash &&
+      segments.length === 3 &&
+      segments[0] === '' &&
+      segments[2] === '' &&
+      decodeURIComponent(segments[1]) === localpart
+    );
+  } catch {
+    return false;
+  }
 }

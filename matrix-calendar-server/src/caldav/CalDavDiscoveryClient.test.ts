@@ -46,6 +46,79 @@ describe('CalDavDiscoveryClient', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('reports DAV:owner so callers can tell owned calendars from shares', async () => {
+    const fetchMock = createFetchMock(
+      multistatus(`
+        <d:response>
+          <d:href>/</d:href>
+          <d:propstat>
+            <d:prop>
+              <d:current-user-principal><d:href>/alice/</d:href></d:current-user-principal>
+            </d:prop>
+            <d:status>HTTP/1.1 200 OK</d:status>
+          </d:propstat>
+        </d:response>
+      `),
+      multistatus(`
+        <d:response>
+          <d:href>/alice/</d:href>
+          <d:propstat>
+            <d:prop>
+              <c:calendar-home-set><d:href>/alice/</d:href></c:calendar-home-set>
+            </d:prop>
+            <d:status>HTTP/1.1 200 OK</d:status>
+          </d:propstat>
+        </d:response>
+      `),
+      // Radicale 3.8 shape: an owned calendar names its owner; an accepted
+      // incoming map share in the same home has an empty owner.
+      multistatus(`
+        <d:response>
+          <d:href>/alice/personal/</d:href>
+          <d:propstat>
+            <d:prop>
+              <d:owner><d:href>/alice/</d:href></d:owner>
+              <d:resourcetype><c:calendar/><d:collection/></d:resourcetype>
+              <c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>
+            </d:prop>
+            <d:status>HTTP/1.1 200 OK</d:status>
+          </d:propstat>
+        </d:response>
+        <d:response>
+          <d:href>/alice/from-bob/</d:href>
+          <d:propstat>
+            <d:prop>
+              <d:owner/>
+              <d:resourcetype><c:calendar/><d:collection/></d:resourcetype>
+              <c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>
+            </d:prop>
+            <d:status>HTTP/1.1 200 OK</d:status>
+          </d:propstat>
+        </d:response>
+      `),
+    );
+
+    const result = await new CalDavDiscoveryClient(
+      'https://radicale.example.test/',
+      credentialProvider,
+      fetchMock,
+    ).discover();
+
+    expect(
+      result.calendars.map(({ href, ownerUrl }) => ({ href, ownerUrl })),
+    ).toEqual([
+      {
+        href: 'https://radicale.example.test/alice/personal/',
+        ownerUrl: 'https://radicale.example.test/alice/',
+      },
+      {
+        href: 'https://radicale.example.test/alice/from-bob/',
+        ownerUrl: undefined,
+      },
+    ]);
+    expect(String(fetchMock.mock.calls[2]?.[1]?.body)).toContain('<D:owner/>');
+  });
+
   it('discovers VEVENT calendars across arbitrary XML namespace prefixes', async () => {
     const fetchMock = createFetchMock(
       multistatus(
