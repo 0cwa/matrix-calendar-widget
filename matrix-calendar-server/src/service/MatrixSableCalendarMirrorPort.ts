@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { Logger } from '@nestjs/common';
 import type { MatrixClient } from 'matrix-bot-sdk';
 import { CalDavEventClient } from '../caldav/CalDavEventClient';
 import { ICalendarEventCodec } from '../caldav/ICalendarEventCodecImplementation';
@@ -47,6 +48,7 @@ type PowerLevels = {
 /** Bridges the mirror engine to the existing room binding, OpenID and Matrix clients. */
 export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
   private readonly anchors = new Map<string, string>();
+  private readonly logger = new Logger(MatrixSableCalendarMirrorPort.name);
 
   constructor(
     private readonly matrix: MatrixClient,
@@ -263,17 +265,18 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
     projection: import('./SableCalendarMirror').SableCalendarEventProjection,
     transactionId: string,
     marker: string,
+    anchorId: string,
     signal?: AbortSignal,
   ): Promise<string> {
     assertNotAborted(signal);
-    const anchor = this.anchors.get(pairKey(pair));
-    if (!anchor) throw new Error('Sable calendar anchor unavailable');
+    if (this.anchors.get(pairKey(pair)) !== anchorId)
+      throw new Error('Sable calendar anchor changed before publication');
     const path = `/_matrix/client/v3/rooms/${encodeURIComponent(pair.destinationRoomId)}/send/${encodeURIComponent(SABLE_CALENDAR_EVENTS_EVENT)}/${encodeURIComponent(transactionId)}`;
     const result = await this.matrix.doRequest(
       'PUT',
       path,
       null,
-      createSableCalendarTimelineContent(anchor, projection.event, marker),
+      createSableCalendarTimelineContent(anchorId, projection.event, marker),
     );
     assertNotAborted(signal);
     if (
@@ -290,6 +293,8 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
     signal?: AbortSignal,
   ) {
     assertNotAborted(signal);
+    const anchorId = this.anchors.get(pairKey(pair));
+    if (!anchorId) throw new Error('Sable calendar anchor unavailable');
     const identity: unknown = await this.matrix.doRequest(
       'GET',
       '/_matrix/client/v3/account/whoami',
@@ -309,7 +314,12 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
     assertNotAborted(signal);
     if (!isRecord(page) || typeof page.start !== 'string')
       throw new Error('Matrix timeline boundary is unavailable');
-    return { boundary: page.start, sender, deviceId: identity.device_id };
+    return {
+      boundary: page.start,
+      sender,
+      deviceId: identity.device_id,
+      anchorId,
+    };
   }
 
   async redactOwnedEvent(
@@ -319,7 +329,14 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
     signal?: AbortSignal,
   ): Promise<void> {
     assertNotAborted(signal);
-    const event = await this.matrix.getEvent(pair.destinationRoomId, eventId);
+    const event = await this.matrix
+      .getEvent(pair.destinationRoomId, eventId)
+      .catch((error: unknown) => {
+        this.logger.warn(
+          'Sable mirror redaction deferred during event verification',
+        );
+        throw error;
+      });
     assertNotAborted(signal);
     const sender = await this.matrix.getUserId();
     if (
@@ -331,7 +348,12 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
       throw new Error('Refusing to redact an event not owned by this mirror');
     }
     const path = `/_matrix/client/v3/rooms/${encodeURIComponent(pair.destinationRoomId)}/redact/${encodeURIComponent(eventId)}/${encodeURIComponent(transactionId)}`;
-    await this.matrix.doRequest('PUT', path, null, {});
+    await this.matrix
+      .doRequest('PUT', path, null, {})
+      .catch((error: unknown) => {
+        this.logger.warn('Sable mirror redaction deferred by Matrix');
+        throw error;
+      });
     assertNotAborted(signal);
   }
 
@@ -347,7 +369,12 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
     const query = new URLSearchParams({ dir: 'b', limit: '100', to: boundary });
     if (cursor) query.set('from', cursor);
     const path = `/_matrix/client/v3/rooms/${encodeURIComponent(pair.destinationRoomId)}/messages?${query}`;
-    const result: unknown = await this.matrix.doRequest('GET', path);
+    const result: unknown = await this.matrix
+      .doRequest('GET', path)
+      .catch((error: unknown) => {
+        this.logger.warn('Sable mirror publication lookup deferred by Matrix');
+        throw error;
+      });
     if (
       !isRecord(result) ||
       !Array.isArray(result.chunk) ||
@@ -370,7 +397,8 @@ export class MatrixSableCalendarMirrorPort implements SableCalendarMirrorPort {
       )
         return { eventId: candidate.event_id, complete: true };
     }
-    if (typeof result.end !== 'string') return { complete: true };
+    if (typeof result.end !== 'string' || result.end === boundary)
+      return { complete: true };
     if (result.end === cursor) return { complete: false, cursor };
     return { complete: false, cursor: result.end };
   }

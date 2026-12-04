@@ -68,8 +68,10 @@ export type SableCalendarMirrorRecord = Readonly<{
     boundary?: string;
     cursor?: string;
     lookupComplete?: boolean;
+    lookupOrder?: number;
     sender?: string;
     deviceId?: string;
+    anchorId?: string;
   }[];
 }>;
 
@@ -128,12 +130,18 @@ export interface SableCalendarMirrorPort {
     projection: SableCalendarEventProjection,
     transactionId: string,
     marker: string,
+    anchorId: string,
     signal?: AbortSignal,
   ): Promise<string>;
   capturePublicationScope(
     pair: SableCalendarMirrorPair,
     signal?: AbortSignal,
-  ): Promise<{ boundary: string; sender: string; deviceId: string }>;
+  ): Promise<{
+    boundary: string;
+    sender: string;
+    deviceId: string;
+    anchorId: string;
+  }>;
   redactOwnedEvent(
     pair: SableCalendarMirrorPair,
     eventId: string,
@@ -442,28 +450,28 @@ async function runLocked(
     const pending = existing?.pendingPublications?.find(
       (item) => item.revision === result.projection.revision,
     );
-    let intent = pending;
-    if (intent) {
-      if (!intent.boundary || !intent.sender || !intent.deviceId) continue;
-      if (!intent.lookupComplete) continue;
+    let intent: NonNullable<typeof pending> & { anchorId: string };
+    if (pending) {
+      const { anchorId } = pending;
+      if (
+        !pending.boundary ||
+        !pending.sender ||
+        !pending.deviceId ||
+        !anchorId
+      )
+        continue;
+      if (!pending.lookupComplete) continue;
       const currentScope = await port
         .capturePublicationScope(pair, signal)
         .catch(() => undefined);
       if (
         !currentScope ||
-        currentScope.sender !== intent.sender ||
-        currentScope.deviceId !== intent.deviceId
+        currentScope.sender !== pending.sender ||
+        currentScope.deviceId !== pending.deviceId ||
+        currentScope.anchorId !== anchorId
       )
         continue;
-      intent = { ...intent, lookupComplete: false };
-      const prepared = {
-        ...(existing as SableCalendarMirrorRecord),
-        pendingPublications: (existing?.pendingPublications ?? []).map(
-          (item) => (item.marker === pending?.marker ? intent! : item),
-        ),
-      };
-      await port.save(prepared, signal);
-      byUid.set(uid, prepared);
+      intent = { ...pending, anchorId, lookupComplete: false };
     } else {
       const scope = await port.capturePublicationScope(pair, signal);
       intent = {
@@ -504,6 +512,7 @@ async function runLocked(
       result.projection,
       intent.transactionId,
       intent.marker,
+      intent.anchorId,
       signal,
     );
     const replacement: SableCalendarMirrorRecord = {
@@ -535,10 +544,6 @@ async function runLocked(
         await flushPendingRedactions(pair, record, port, signal);
       continue;
     }
-    if (record.cancelled) {
-      await flushPendingRedactions(pair, record, port, signal);
-      continue;
-    }
     await retireProjectionIfNeeded(pair, record, port, signal);
   }
 }
@@ -549,81 +554,72 @@ async function recoverPendingPublications(
   port: SableCalendarMirrorPort,
   signal?: AbortSignal,
 ): Promise<SableCalendarMirrorRecord[]> {
-  const recovered: SableCalendarMirrorRecord[] = [];
-  let lookupCount = 0;
-  for (const initial of records) {
-    let record = initial;
-    for (const pending of [...(record.pendingPublications ?? [])]) {
-      const current =
-        recovered.find((item) => item.uid === initial.uid) ?? record;
-      if (
-        !current.pendingPublications?.some(
-          (item) => item.marker === pending.marker,
-        )
-      )
-        continue;
-      if (!pending.boundary) continue;
-      if (lookupCount >= SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL)
-        break;
-      lookupCount += 1;
-      const lookup = await port.findPublishedEvent(
+  const byUid = new Map(records.map((record) => [record.uid, record]));
+  const candidates = records.flatMap(({ uid, pendingPublications = [] }) =>
+    pendingPublications.map((intent) => ({ uid, intent })),
+  );
+  let lookupOrder = candidates.reduce(
+    (latest, { intent }) => Math.max(latest, intent.lookupOrder ?? 0),
+    0,
+  );
+  candidates.sort(
+    (a, b) =>
+      (a.intent.lookupOrder ?? 0) - (b.intent.lookupOrder ?? 0) ||
+      a.intent.marker.localeCompare(b.intent.marker),
+  );
+  const eligible = candidates.filter(({ intent }) => intent.boundary);
+
+  for (const { uid, intent } of eligible.slice(
+    0,
+    SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL,
+  )) {
+    const current = byUid.get(uid);
+    if (!current || !intent.boundary) continue;
+    const lookup = await port
+      .findPublishedEvent(
         pair,
-        pending.marker,
-        pending.boundary,
-        pending.cursor,
+        intent.marker,
+        intent.boundary,
+        intent.cursor,
         signal,
-      );
-      const eventId = lookup.eventId;
-      if (!eventId) {
-        if (!lookup.complete) {
-          record = {
-            ...current,
-            pendingPublications: (current.pendingPublications ?? []).map(
-              (item) =>
-                item.marker === pending.marker
-                  ? { ...item, cursor: lookup.cursor, lookupComplete: false }
-                  : item,
-            ),
-          };
-          await port.save(record, signal);
-        } else {
-          record = {
-            ...current,
-            pendingPublications: (current.pendingPublications ?? []).map(
-              (item) =>
-                item.marker === pending.marker
-                  ? { ...item, lookupComplete: true }
-                  : item,
-            ),
-          };
-          await port.save(record, signal);
+      )
+      .catch((error: unknown) => {
+        if (signal?.aborted) throw error;
+        return { cursor: intent.cursor, complete: false, eventId: undefined };
+      });
+    const eventId = lookup.eventId;
+    const pending = current.pendingPublications ?? [];
+    const updated = eventId
+      ? {
+          ...current,
+          currentEventId: eventId,
+          revision: intent.revision,
+          pendingRedactionEventIds: uniqueEventIds([
+            ...current.pendingRedactionEventIds,
+            current.currentEventId === eventId ? '' : current.currentEventId,
+          ]),
+          pendingPublications: pending.filter(
+            (item) => item.marker !== intent.marker,
+          ),
         }
-        continue;
-      }
-      record = {
-        ...current,
-        currentEventId: eventId,
-        revision: pending.revision,
-        pendingRedactionEventIds: uniqueEventIds([
-          ...current.pendingRedactionEventIds,
-          ...(current.currentEventId && current.currentEventId !== eventId
-            ? [current.currentEventId]
-            : []),
-        ]),
-        pendingPublications: (current.pendingPublications ?? []).filter(
-          (item) => item.marker !== pending.marker,
-        ),
-      };
-      await port.save(record, signal);
-      const existing = recovered.findIndex((item) => item.uid === initial.uid);
-      if (existing < 0) recovered.push(record);
-      else recovered[existing] = record;
-    }
-    const existing = recovered.findIndex((item) => item.uid === initial.uid);
-    if (existing < 0) recovered.push(record);
-    else recovered[existing] = record;
+      : {
+          ...current,
+          pendingPublications: pending.map((item) =>
+            item.marker === intent.marker
+              ? {
+                  ...item,
+                  cursor: lookup.complete ? undefined : lookup.cursor,
+                  lookupComplete: lookup.complete,
+                  lookupOrder: ++lookupOrder,
+                }
+              : item,
+          ),
+        };
+    await port.save(updated, signal);
+    byUid.set(uid, updated);
   }
-  return recovered;
+
+  return [...byUid.values()];
 }
 
 async function retireProjection(
@@ -668,7 +664,12 @@ async function flushPendingRedactions(
     const transactionId = `sable-calendar-redact-${createHash('sha256')
       .update(`${pair.sourceRoomId}\n${pair.destinationRoomId}\n${eventId}`)
       .digest('hex')}`;
-    await port.redactOwnedEvent(pair, eventId, transactionId, signal);
+    try {
+      await port.redactOwnedEvent(pair, eventId, transactionId, signal);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      continue;
+    }
     pending = pending.filter((candidate) => candidate !== eventId);
     await port.save(
       {

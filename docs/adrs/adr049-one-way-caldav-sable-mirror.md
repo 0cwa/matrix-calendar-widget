@@ -39,17 +39,15 @@ experimental interoperability is isolated behind a server feature gate.
    does not provision or rewrite room state. The adapter validates the anchor's
    type and room but does not check its sender, so it is not established as
    bot-owned by this implementation.
-4. Persist the canonical revision, published event ID, pending publication
-   identity, and pending redactions. Each publication uses a fresh Matrix
-   transaction ID and an opaque bot-owned marker. Persist the intent before
-   sending, then recover accepted-but-unacknowledged sends with a pre-send
-   timeline boundary and a durable cursor, scanning at most 32 pages per poll
-   and one page per selected intent. Least recently scanned records go first.
-   Incomplete or unavailable lookups hold the intent. Retry the same
-   intent only while the original authenticated user and device still match.
-   Never replay a superseded payload; keep unresolved
-   intents discoverable until safe. Retire old revisions only after the
-   replacement is safely checkpointed.
+4. Persist the canonical revision, published event ID, publication intent, and
+   pending redactions. Each intent captures the anchor and a fresh Matrix
+   transaction ID and ownership marker. Recover sends that lost their response
+   by using a pre-send timeline boundary and a durable cursor. Each poll scans
+   one page per selected intent, up to 32 pages in total, starting with the least
+   recently checked. When a scan ends without a match, the next scan starts at
+   the room's current head to find messages that appeared while paging. Retry
+   an unchanged revision only if the original user, device, and anchor still
+   match. Retire old revisions after the replacement is safely checkpointed.
    Cancellation may redact only checkpoint-owned event IDs, and only after a
    complete authoritative CalDAV observation. Never redact events that were
    not created by this mirror.

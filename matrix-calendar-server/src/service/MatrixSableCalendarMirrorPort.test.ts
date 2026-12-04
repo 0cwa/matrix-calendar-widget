@@ -184,6 +184,7 @@ describe('MatrixSableCalendarMirrorPort', () => {
       },
       'stable-transaction',
       'unique-marker',
+      '$anchor',
     );
     expect(h.matrix.doRequest).toHaveBeenCalledWith(
       'PUT',
@@ -209,10 +210,12 @@ describe('MatrixSableCalendarMirrorPort', () => {
 
   it('captures a send boundary and the authenticated Matrix user and device', async () => {
     const h = harness();
+    await h.port.inspectRooms(pair);
     await expect(h.port.capturePublicationScope(pair)).resolves.toEqual({
       boundary: 'boundary',
       sender: '@bot:example.org',
       deviceId: 'DEVICE',
+      anchorId: '$anchor',
     });
     expect(h.matrix.doRequest).toHaveBeenCalledWith(
       'GET',

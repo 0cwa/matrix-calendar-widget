@@ -61,16 +61,9 @@ export class PostgresSableCalendarMirrorStore {
         revision: string;
         current_event_id: string;
         pending_redaction_event_ids: string[];
-        pending_publications: {
-          revision: string;
-          transactionId: string;
-          marker: string;
-          boundary?: string;
-          cursor?: string;
-          lookupComplete?: boolean;
-          sender?: string;
-          deviceId?: string;
-        }[];
+        pending_publications: NonNullable<
+          SableCalendarMirrorRecord['pendingPublications']
+        >;
         cancelled: boolean;
       }[]
     >`

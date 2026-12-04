@@ -119,6 +119,7 @@ function createPort(): TestPort {
       boundary: 'boundary',
       sender: '@bot:example.org',
       deviceId: 'DEVICE',
+      anchorId: '$anchor',
     })),
     inspectRooms: jest.fn(async () => port.rooms),
     readCanonicalSource: jest.fn(async () => port.snapshot),
@@ -284,12 +285,17 @@ describe('Sable calendar mirror', () => {
     await runSableCalendarMirrorOnce(pair, port);
     port.snapshot = {
       authoritative: true,
-      events: [event({ title: 'Rescheduled' })],
+      events: [
+        event({ title: 'Rescheduled' }),
+        event({ uid: 'another-event' }),
+      ],
     };
     port.failRedact = true;
-    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
-      'redact failed',
-    );
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(port.records.get('event-uid')?.pendingRedactionEventIds).toEqual([
+      '$owned-1',
+    ]);
+    expect(port.records.get('another-event')?.currentEventId).toBe('$owned-3');
     const txns = port.published.map(({ txn }) => txn);
     port.failRedact = false;
     await runSableCalendarMirrorOnce(pair, port);
@@ -353,21 +359,22 @@ describe('Sable calendar mirror', () => {
       });
     }
     await runSableCalendarMirrorOnce(pair, port);
-    expect(port.checkedMarkers).toEqual([
-      'marker-event-uid',
-      'marker-event-two',
-    ]);
+    expect(port.checkedMarkers).toHaveLength(2);
+    expect(port.checkedMarkers).toEqual(
+      expect.arrayContaining(['marker-event-uid', 'marker-event-two']),
+    );
   });
 
   it('caps recovery work per poll and advances the backlog fairly', async () => {
     const port = createPort();
     const count = SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL + 1;
-    port.snapshot = {
-      authoritative: true,
-      events: Array.from({ length: count }, (_, index) =>
-        event({ uid: `uid-${index}` }),
-      ),
-    };
+    port.snapshot = { authoritative: true, events: [] };
+    const lookup = port.findPublishedEvent;
+    port.findPublishedEvent = jest.fn(async (...args) => {
+      if (args[1] !== 'marker-0') return lookup(...args);
+      port.checkedMarkers.push(args[1]);
+      throw new Error('one lookup failed');
+    });
     for (let index = 0; index < count; index += 1) {
       const sourceEvent = event({ uid: `uid-${index}` });
       const projected = projectSableCalendarEvent(sourceEvent);
@@ -397,7 +404,30 @@ describe('Sable calendar mirror', () => {
       SABLE_CALENDAR_MIRROR_MAX_RECOVERY_LOOKUPS_PER_POLL,
     );
     await runSableCalendarMirrorOnce(pair, port);
-    expect(port.checkedMarkers.at(-1)).toBe(`marker-${count - 1}`);
+    expect(new Set(port.checkedMarkers).size).toBe(count);
+    expect(port.published).toHaveLength(0);
+  });
+
+  it('scans from the head again for a late-visible publication after cancellation', async () => {
+    const port = createPort();
+    port.failPublishAfterAccept = true;
+    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+      'Matrix response lost',
+    );
+    port.snapshot = { authoritative: true, events: [] };
+    const lookup = jest
+      .fn(port.findPublishedEvent)
+      .mockResolvedValueOnce({ complete: false, cursor: 'older' })
+      .mockResolvedValueOnce({ complete: true });
+    port.findPublishedEvent = lookup;
+    await runSableCalendarMirrorOnce(pair, port);
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(lookup.mock.calls[1][3]).toBe('older');
+    expect(port.redacted).toHaveLength(0);
+    await runSableCalendarMirrorOnce(pair, port);
+    expect(lookup.mock.calls[2][3]).toBeUndefined();
+    expect(port.redacted).toEqual(['$owned-1']);
+    expect(port.published).toHaveLength(1);
   });
 
   it('retries an unaccepted unchanged intent with the same transaction after a complete lookup', async () => {
@@ -413,28 +443,35 @@ describe('Sable calendar mirror', () => {
     expect(port.published[0].marker).toBe(firstIntent?.marker);
   });
 
-  it('holds a retry when the authenticated Matrix device scope changed', async () => {
-    const port = createPort();
-    port.failPublishBeforeAccept = true;
-    await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
-      'Matrix rejected before accepting',
-    );
-    const firstIntent = port.records.get('event-uid')?.pendingPublications?.[0];
-    port.capturePublicationScope = jest.fn(async () => ({
-      boundary: 'boundary',
-      sender: '@bot:example.org',
-      deviceId: 'NEW-DEVICE',
-    }));
-    await runSableCalendarMirrorOnce(pair, port);
-    expect(port.published).toHaveLength(0);
-    port.capturePublicationScope = jest.fn(async () => ({
-      boundary: 'boundary',
-      sender: '@bot:example.org',
-      deviceId: 'DEVICE',
-    }));
-    await runSableCalendarMirrorOnce(pair, port);
-    expect(port.published[0].txn).toBe(firstIntent?.transactionId);
-  });
+  it.each([{ deviceId: 'NEW-DEVICE' }, { anchorId: '$new-anchor' }])(
+    'holds a retry when its Matrix publication scope changed: %j',
+    async (changedScope) => {
+      const port = createPort();
+      port.failPublishBeforeAccept = true;
+      await expect(runSableCalendarMirrorOnce(pair, port)).rejects.toThrow(
+        'Matrix rejected before accepting',
+      );
+      const firstIntent =
+        port.records.get('event-uid')?.pendingPublications?.[0];
+      port.capturePublicationScope = jest.fn(async () => ({
+        boundary: 'boundary',
+        sender: '@bot:example.org',
+        deviceId: 'DEVICE',
+        anchorId: '$anchor',
+        ...changedScope,
+      }));
+      await runSableCalendarMirrorOnce(pair, port);
+      expect(port.published).toHaveLength(0);
+      port.capturePublicationScope = jest.fn(async () => ({
+        boundary: 'boundary',
+        sender: '@bot:example.org',
+        deviceId: 'DEVICE',
+        anchorId: '$anchor',
+      }));
+      await runSableCalendarMirrorOnce(pair, port);
+      expect(port.published[0].txn).toBe(firstIntent?.transactionId);
+    },
+  );
 
   it('recovers an accepted publication when its follow-up checkpoint fails', async () => {
     const port = createPort();
