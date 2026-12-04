@@ -179,32 +179,34 @@ export function CalendarAppAccountDialog({
     });
 
   const createAndOpenDavx5 = () => {
+    if (busy || !accounts) return;
     // Keep the browser's user activation while the account request is in flight.
     // If the browser blocks this tab, account creation still succeeds and the
     // validated retry link and manual details remain available below.
     const setupWindow = window.open('about:blank', '_blank');
     run('create-open', 'create', async () => {
-      if (!accounts) {
-        setupWindow?.close();
-        return;
-      }
       setCreated(undefined);
       setCopied({});
-      try {
-        const result = await accounts.createCalendarAppAccount();
-        setCreated(result);
-        setConfirm(undefined);
-        const setupUri = davx5SetupUri(result.setupUrl);
-        if (setupWindow && setupUri) {
+      const result = await accounts
+        .createCalendarAppAccount()
+        .catch((cause) => {
+          setupWindow?.close();
+          throw cause;
+        });
+      setCreated(result);
+      setConfirm(undefined);
+
+      const setupUri = davx5SetupUri(result.setupUrl);
+      if (setupWindow && setupUri) {
+        try {
           setupWindow.opener = null;
           setupWindow.location.replace(setupUri);
-        } else {
-          setupWindow?.close();
+          return;
+        } catch {
+          // Keep the credentials visible when the browser refuses navigation.
         }
-      } catch (cause) {
-        setupWindow?.close();
-        throw cause;
       }
+      setupWindow?.close();
     });
   };
 

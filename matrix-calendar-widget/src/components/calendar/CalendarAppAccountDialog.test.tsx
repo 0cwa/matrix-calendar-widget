@@ -194,43 +194,66 @@ describe('<CalendarAppAccountDialog />', () => {
     }
   });
 
-  it('keeps the retry link and manual details when the browser blocks DAVx⁵', async () => {
-    const userAgent = Object.getOwnPropertyDescriptor(
-      window.navigator,
-      'userAgent',
-    );
-    Object.defineProperty(window.navigator, 'userAgent', {
-      configurable: true,
-      value: 'Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile',
-    });
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    const { methods } = setup();
-
-    try {
-      fireEvent.click(
-        await screen.findByRole('button', {
-          name: 'Create and open in DAVx⁵',
-        }),
+  it.each(['the popup is blocked', 'navigation is rejected'])(
+    'keeps the retry link and manual details when %s',
+    async (failure) => {
+      const userAgent = Object.getOwnPropertyDescriptor(
+        window.navigator,
+        'userAgent',
       );
-      expect(await screen.findByText('Account created')).toBeInTheDocument();
-      expect(methods.createCalendarAppAccount).toHaveBeenCalledTimes(1);
-      expect(
-        screen.getByRole('link', { name: 'Open in DAVx⁵ (Android)' }),
-      ).toHaveAttribute('href', `caldavs://api.example.test/${NEW}/`);
-      expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
-      expect(
-        screen.getByDisplayValue(`https://api.example.test/${NEW}/`),
-      ).toBeInTheDocument();
-      expect(screen.getByDisplayValue(NEW)).toBeInTheDocument();
-    } finally {
-      open.mockRestore();
-      if (userAgent) {
-        Object.defineProperty(window.navigator, 'userAgent', userAgent);
-      } else {
-        Reflect.deleteProperty(window.navigator, 'userAgent');
+      Object.defineProperty(window.navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (Linux; Android 14) Chrome/130.0 Mobile',
+      });
+      const setupWindow = {
+        close: vi.fn(),
+        location: {
+          replace: vi.fn(() => {
+            throw new DOMException('Navigation denied', 'SecurityError');
+          }),
+        },
+      } as unknown as Window;
+      const open = vi
+        .spyOn(window, 'open')
+        .mockReturnValue(
+          failure === 'the popup is blocked' ? null : setupWindow,
+        );
+      const { methods } = setup();
+
+      try {
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: 'Create and open in DAVx⁵',
+          }),
+        );
+        expect(await screen.findByText('Account created')).toBeInTheDocument();
+        expect(methods.createCalendarAppAccount).toHaveBeenCalledTimes(1);
+        await waitFor(() =>
+          expect(methods.getCalendarAppAccountOverview).toHaveBeenCalledTimes(
+            2,
+          ),
+        );
+        expect(
+          screen.getByRole('link', { name: 'Open in DAVx⁵ (Android)' }),
+        ).toHaveAttribute('href', `caldavs://api.example.test/${NEW}/`);
+        expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument();
+        expect(
+          screen.getByDisplayValue(`https://api.example.test/${NEW}/`),
+        ).toBeInTheDocument();
+        expect(screen.getByDisplayValue(NEW)).toBeInTheDocument();
+        if (failure === 'navigation is rejected') {
+          expect(setupWindow.close).toHaveBeenCalledOnce();
+        }
+      } finally {
+        open.mockRestore();
+        if (userAgent) {
+          Object.defineProperty(window.navigator, 'userAgent', userAgent);
+        } else {
+          Reflect.deleteProperty(window.navigator, 'userAgent');
+        }
       }
-    }
-  });
+    },
+  );
 
   it('asks before closing while the password is visible', async () => {
     const { onClose } = setup();
