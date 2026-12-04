@@ -114,17 +114,25 @@ and exact binding checks apply server-side on every relevant operation.
 
 The Sable mirror is a separate default-off opt-in. Set
 `SABLE_CALENDAR_MIRRORS` to a JSON array of explicit source and destination
-room pairs; an empty or unset value disables polling. Each source must resolve
-to an app-owned room-calendar binding. The destination must be a private,
-invite-only Sable calendar room whose joined audience is a subset of the source
-room's current joined audience. The mirror also requires
-`ROOM_CALENDAR_ACCESS_ENABLED=true` and
-`MATRIX_CALENDAR_REMINDER_DATABASE_URL` for durable checkpoints. Polling is
-sequential and defaults to 60 seconds; `SABLE_CALENDAR_MIRROR_POLL_INTERVAL_MS`
-accepts 30,000–300,000 milliseconds.
+room IDs. An empty or unset value disables polling. Use the same ID for both
+fields. The room must have an app-owned calendar binding, Matrix room type
+`chat.commet.calendar`, and an existing Sable calendar anchor and index. Set
+directory visibility to private, join rules to invite-only, and history
+visibility to joined. The room must be unencrypted. The bot must be joined and
+have steward permissions to publish and redact calendar events. Members can
+read calendar events published during their membership. Have pilot
+participants join before the initial mirror run so they can see the first
+projection.
+
+The mirror requires `ROOM_CALENDAR_ACCESS_ENABLED=true` and
+`MATRIX_CALENDAR_REMINDER_DATABASE_URL` for durable checkpoints. Polling runs
+sequentially and defaults to 60 seconds. `SABLE_CALENDAR_MIRROR_POLL_INTERVAL_MS`
+accepts 30,000–300,000 milliseconds. The mirror uses only room calendar
+bindings. See [ADR049](adrs/adr049-one-way-caldav-sable-mirror.md) for the
+supported event formats and rollout constraints.
 
 ```sh
-SABLE_CALENDAR_MIRRORS='[{"sourceRoomId":"!team:example.org","destinationRoomId":"!sable:example.org"}]'
+SABLE_CALENDAR_MIRRORS='[{"sourceRoomId":"!team:example.org","destinationRoomId":"!team:example.org"}]'
 ```
 
 ### Bindings and setup actors

@@ -502,29 +502,32 @@ describe('MatrixRoomCalendarSetupService', () => {
     expect(harness.bindingStore.reserve).not.toHaveBeenCalled();
   });
 
-  test('a verified room-v12 bot creator has the effective power to write setup events', async () => {
-    const harness = makeHarness({
-      powerLevels: {
-        events_default: 99,
-        state_default: 101,
-        users: { [BOT_ID]: 0 },
-      },
-      roomState: [
-        {
-          type: 'm.room.create',
-          state_key: '',
-          sender: BOT_ID,
-          content: { room_version: '12' },
+  test.each([{}, { type: 'chat.commet.calendar' }])(
+    'a verified room-v12 bot creator can write setup events with room create fields %j',
+    async (createFields) => {
+      const harness = makeHarness({
+        powerLevels: {
+          events_default: 99,
+          state_default: 101,
+          users: { [BOT_ID]: 0 },
         },
-      ],
-    });
+        roomState: [
+          {
+            type: 'm.room.create',
+            state_key: '',
+            sender: BOT_ID,
+            content: { room_version: '12', ...createFields },
+          },
+        ],
+      });
 
-    await expect(harness.service.setup(setupRequest)).resolves.toEqual({
-      status: 'created',
-    });
-    expect(harness.matrixClient.getRoomState).toHaveBeenCalledWith(ROOM_ID);
-    expect(harness.registry.getSnapshot).toHaveBeenCalledTimes(1);
-  });
+      await expect(harness.service.setup(setupRequest)).resolves.toEqual({
+        status: 'created',
+      });
+      expect(harness.matrixClient.getRoomState).toHaveBeenCalledWith(ROOM_ID);
+      expect(harness.registry.getSnapshot).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test('a noncreator bot below ordinary message and widget thresholds is denied', async () => {
     const harness = makeHarness({

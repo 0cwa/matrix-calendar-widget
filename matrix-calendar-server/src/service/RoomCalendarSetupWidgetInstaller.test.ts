@@ -143,14 +143,20 @@ function roomCalendarParameters(widgetUrl: string): Record<string, string> {
 }
 
 describe('RoomCalendarSetupWidgetInstaller', () => {
-  test('adds the working current widget URL with room and gateway context, without changing layout state', async () => {
+  test('installs the widget with room and gateway context while preserving layout and native calendar state', async () => {
     const layoutEvent = {
       type: StateEventName.IO_ELEMENT_WIDGETS_LAYOUT_EVENT,
       state_key: 'im.vector.modular.widgets',
       content: { widgets: ['unrelated-widget'] },
     };
+    const nativeCalendarIndex = {
+      type: 'chat.commet.calendars',
+      state_key: '',
+      content: { calendars: ['$team-calendar-anchor'] },
+    };
     const { installer, matrixClient, widgetClient } = makeInstaller([
       layoutEvent,
+      nativeCalendarIndex,
     ]);
 
     await expect(installer.preflight(ROOM_ID)).resolves.toBe('ready');
@@ -184,12 +190,7 @@ describe('RoomCalendarSetupWidgetInstaller', () => {
     expect(roomCalendarParameters(sentContent.url)).not.toHaveProperty(
       'parentUrl',
     );
-    expect(matrixClient.sendStateEvent).not.toHaveBeenCalledWith(
-      ROOM_ID,
-      StateEventName.IO_ELEMENT_WIDGETS_LAYOUT_EVENT,
-      expect.anything(),
-      expect.anything(),
-    );
+    expect(matrixClient.sendStateEvent).toHaveBeenCalledTimes(1);
   });
 
   test('adds the room macro to the existing widget fragment when absent', async () => {
