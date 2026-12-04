@@ -51,7 +51,7 @@ const stores = Object.freeze({
     url: 'MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_URL',
     tls: 'MATRIX_CALENDAR_PRIVATE_CLIENT_DATABASE_TLS_MODE',
     schema: 'matrix_calendar_private_clients',
-    version: 4,
+    version: 5,
   },
 });
 
