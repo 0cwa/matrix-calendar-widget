@@ -10,14 +10,14 @@
     "@axe-core/playwright": "^4.14.1",
     "@eslint/compat": "^2.1.1",
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "1.65.1",
-    "@types/node": "^26.6.11",
+    "@playwright/test": "1.66.0",
+    "@types/node": "^26.6.12",
     "eslint": "^10.16.0",
     "eslint-plugin-notice": "^1.0.0",
     "eslint-plugin-playwright": "^2.12.2",
     "eslint-plugin-promise": "^7.2.1",
     "testcontainers": "^11.14.0",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.75.0"
   },
   "engines": {
     "node": ">=22.12.0",
