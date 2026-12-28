@@ -1442,6 +1442,78 @@ describe('projectCalendarEventOccurrences', () => {
     ).toEqual(['2026-03-28T08:00:00.000Z', '2026-03-29T07:00:00.000Z']);
   });
 
+  it.each([
+    {
+      timezone: 'America/Chicago',
+      viewer: 'America/Phoenix',
+      firstDate: '2026-10-25',
+      secondDate: '2026-11-01',
+      start: '01:30:00',
+      end: '01:45:00',
+      boundary: '2026-11-01T07:00:00Z',
+    },
+    {
+      timezone: 'Australia/Lord_Howe',
+      viewer: 'Asia/Tokyo',
+      firstDate: '2026-03-29',
+      secondDate: '2026-04-05',
+      start: '01:40:00',
+      end: '01:50:00',
+      boundary: '2026-04-04T15:00:00Z',
+    },
+  ])(
+    'keeps the first occurrence of a repeated $timezone time before midnight in $viewer',
+    ({ timezone, viewer, firstDate, secondDate, start, end, boundary }) => {
+      const event = timedEvent({
+        start: `${firstDate}T${start}`,
+        end: `${firstDate}T${end}`,
+        timezone,
+        recurrence: { rrule: 'FREQ=WEEKLY;COUNT=2' },
+      });
+      const midnight = DateTime.fromISO(boundary, { zone: 'UTC' });
+      const previousDay = projectCalendarEventOccurrences(
+        [event],
+        { start: midnight.minus({ days: 1 }).toISO()!, end: boundary },
+        viewer,
+      );
+      const nextDay = projectCalendarEventOccurrences(
+        [event],
+        { start: boundary, end: midnight.plus({ days: 1 }).toISO()! },
+        viewer,
+      );
+
+      expect(previousDay.diagnostics).toEqual([]);
+      expect(
+        previousDay.occurrences.map(({ recurrenceId }) => recurrenceId),
+      ).toEqual([
+        {
+          type: 'date-time',
+          value: { local: `${secondDate}T${start}`, timezone },
+        },
+      ]);
+      expect(nextDay).toEqual({ occurrences: [], diagnostics: [] });
+    },
+  );
+
+  it('does not expand the rest of the first pass for a query wholly in the second pass', () => {
+    const event = timedEvent({
+      start: '2026-10-25T01:55:00',
+      end: '2026-10-25T02:05:00',
+      timezone: 'America/Chicago',
+      recurrence: { rrule: 'FREQ=WEEKLY;COUNT=2' },
+    });
+
+    // The occurrence ends at 01:05 on the second pass. Its ambiguous end
+    // must not cause a timing diagnostic for this later window.
+    expect(
+      projectCalendarEventOccurrences(
+        [event],
+        { start: '2026-11-01T07:20:00Z', end: '2026-11-01T07:30:00Z' },
+        'America/Phoenix',
+      ),
+    ).toEqual({ occurrences: [], diagnostics: [] });
+  });
+
   it('omits RRULE gap instances without consuming COUNT and resolves overlaps to the first instant', () => {
     const event = timedEvent({
       id: 'stockholm-gap',
