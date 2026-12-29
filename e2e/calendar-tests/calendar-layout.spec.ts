@@ -218,6 +218,99 @@ for (const width of [320, 360, 420, 850, 1280]) {
   }
 }
 
+test('view switcher keeps toolbar alignment on initial mount', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 740 });
+  await page.addInitScript(() => {
+    type ToolbarMountSample = {
+      display: string;
+      animationName: string;
+      viewHeight: number;
+      dateCenter: number;
+      createCenter: number;
+    };
+    const samples: ToolbarMountSample[] = [];
+    const record = () => {
+      const select = document.querySelector<HTMLElement>('.MuiSelect-select');
+      const dateButton = document.querySelector<HTMLElement>(
+        '[role="group"][aria-label="Date navigation"] button',
+      );
+      const createButton = [...document.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === 'Create event',
+      );
+      if (!select || !dateButton || !createButton) return;
+      const selectStyle = window.getComputedStyle(select);
+      const selectBox = select.getBoundingClientRect();
+      const dateBox = dateButton.getBoundingClientRect();
+      const createBox = createButton.getBoundingClientRect();
+      samples.push({
+        display: selectStyle.display,
+        animationName: selectStyle.animationName,
+        viewHeight: selectBox.height,
+        dateCenter: dateBox.top + dateBox.height / 2,
+        createCenter: createBox.top + createBox.height / 2,
+      });
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+    });
+    record();
+    (
+      window as unknown as { __toolbarMountSamples?: ToolbarMountSample[] }
+    ).__toolbarMountSamples = samples;
+  });
+
+  await page.goto('/browser-tests/index.html?mode=gallery&lng=en&theme=light');
+  const create = page.getByRole('button', {
+    name: 'Create event',
+    exact: true,
+  });
+  await expect(create).toBeEnabled();
+  await page.locator('.MuiSelect-select').evaluate((element) =>
+    Promise.allSettled(
+      element
+        .getAnimations()
+        .filter(
+          (animation) => animation.effect?.getTiming().iterations !== Infinity,
+        )
+        .map((animation) => animation.finished),
+    ),
+  );
+
+  const samples = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __toolbarMountSamples?: Array<{
+            display: string;
+            animationName: string;
+            viewHeight: number;
+            dateCenter: number;
+            createCenter: number;
+          }>;
+        }
+      ).__toolbarMountSamples ?? [],
+  );
+  expect(samples.length).toBeGreaterThan(0);
+
+  const settledCenter = await create.evaluate((element) => {
+    const { top, height } = element.getBoundingClientRect();
+    return top + height / 2;
+  });
+
+  for (const sample of samples) {
+    expect(sample.display).toBe('flex');
+    expect(sample.animationName).toBe('none');
+    expect(sample.viewHeight).toBeLessThanOrEqual(44);
+    expect(Math.abs(sample.dateCenter - settledCenter)).toBeLessThan(2);
+    expect(Math.abs(sample.createCenter - settledCenter)).toBeLessThan(2);
+  }
+});
+
 test('a narrow day view gives way to the chosen month again', async ({
   page,
 }) => {
