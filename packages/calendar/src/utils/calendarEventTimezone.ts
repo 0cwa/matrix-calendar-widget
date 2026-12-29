@@ -149,14 +149,39 @@ export function calendarUnixMillisToLocalDateTime(
 ): string {
   const timezone = timezoneFor(timezoneId);
   const transitions = getTransitions(timezone, instantMillis);
-  const offset = offsetAtInstant(
-    instantMillis,
+  return formatWallMillis(
+    instantToWallMillis(instantMillis, transitions, timezone.initialOffset),
+  );
+}
+
+/** Inclusive wall-clock limit for RRULE expansion before exact range clipping. */
+export function calendarRecurrenceUpperBound(
+  lowerMillis: number,
+  endMillis: number,
+  timezoneId: string,
+): string {
+  const timezone = timezoneFor(timezoneId);
+  const transitions = getTransitions(timezone, endMillis);
+  const wallMillis = instantToWallMillis(
+    endMillis,
     transitions,
     timezone.initialOffset,
   );
-  const local = DateTime.fromMillis(instantMillis + offset * 1000, {
-    zone: 'UTC',
-  });
+  const transition = findLocalTransition(wallMillis, transitions);
+  // During the second pass through a repeated interval, later wall times
+  // already occurred on the first pass, which is the one RRULE uses.
+  if (
+    transition?.kind === 'overlap' &&
+    lowerMillis < transition.change.instantMillis &&
+    endMillis >= transition.change.instantMillis
+  ) {
+    return formatWallMillis(transition.change.beforeWallMillis - 1);
+  }
+  return formatWallMillis(wallMillis);
+}
+
+function formatWallMillis(wallMillis: number): string {
+  const local = DateTime.fromMillis(wallMillis, { zone: 'UTC' });
   if (!local.isValid) {
     throw new CalendarEventTimezoneError('invalid-local-time');
   }

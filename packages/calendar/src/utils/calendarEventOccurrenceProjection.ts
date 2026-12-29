@@ -37,6 +37,7 @@ import { calendarEventTimedDateTimeToDateTime } from './calendarEventTimedDateTi
 import {
   CalendarEventTimezoneError,
   calendarLocalDateTimeToUnixMillis,
+  calendarRecurrenceUpperBound,
   calendarUnixMillisToLocalDateTime,
   isCalendarLocalDateTimeUnambiguous,
   isCalendarRecurrenceWallTimeValid,
@@ -1309,15 +1310,17 @@ function projectTimedSeries(
 
   const rule = buildRule(recurrence?.rrule, anchor);
   const anchorTimezone = dateTimeTimezone(anchor, viewerTimezone);
+  const lowerMillis = rangeStart.toMillis() - baseDurationMillis;
   const lowerValue = dateTimeValueFromWallString(
-    calendarUnixMillisToLocalDateTime(
-      rangeStart.toMillis() - baseDurationMillis,
-      anchorTimezone,
-    ),
+    calendarUnixMillisToLocalDateTime(lowerMillis, anchorTimezone),
     anchor,
   );
   const upperValue = dateTimeValueFromWallString(
-    calendarUnixMillisToLocalDateTime(rangeEnd.toMillis(), anchorTimezone),
+    calendarRecurrenceUpperBound(
+      lowerMillis,
+      rangeEnd.toMillis(),
+      anchorTimezone,
+    ),
     anchor,
   );
   addRuleCandidates(candidates, rule, anchor, lowerValue, upperValue, {
