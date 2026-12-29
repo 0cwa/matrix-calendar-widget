@@ -92,6 +92,10 @@ export const CalendarNavigation = ({
         onChange={handleOnChangeChangeView}
         sx={{
           '& .MuiSelect-select': {
+            // MUI v5 InputBase runs a 10ms mui-auto-fill-cancel keyframe with
+            // display: block, which briefly stacks the view icon above the label
+            // and shifts the toolbar vertically on initial mount.
+            animationName: 'none',
             display: 'flex',
             alignItems: 'center',
             minWidth: 50,
