@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+import {
+  CalendarEventDateTime,
+  projectCalendarEventOccurrences,
+} from '@matrix-calendar-widget/calendar';
 import { getVTimezoneBlock } from '@matrix-calendar-widget/ical-timezones';
 import fetchMock from 'jest-fetch-mock';
 import { randomUUID } from 'node:crypto';
@@ -300,6 +304,105 @@ describeContract('CalDAV VEVENT round-trip contract', () => {
     expect(roundTrip.event.title).toBe('Updated weekly recurrence');
     expect(roundTrip.event.recurrence?.rrule).toBe(expectedRule);
   });
+
+  it.each(['timed', 'all-day'] as const)(
+    'refreshes and skips one %s occurrence moved before the series across DST',
+    async (kind) => {
+      const timezone = 'Europe/Stockholm';
+      const resourceUrl = new URL(
+        `${randomUUID()}.ics`,
+        calendarUrl,
+      ).toString();
+      cleanupResourceUrls.push(resourceUrl);
+      const value = (date: string, hour: string): CalendarEventDateTime =>
+        kind === 'all-day'
+          ? { type: 'date', value: date }
+          : {
+              type: 'date-time',
+              value: { local: `${date}T${hour}:00`, timezone },
+            };
+      const created = codec.create(calendarUrl, resourceUrl, {
+        uid: `${randomUUID()}@matrix-calendar-widget`,
+        title: 'Weekly',
+        timing:
+          kind === 'all-day'
+            ? { type: kind, startDate: '2026-04-01', endDate: '2026-04-02' }
+            : {
+                type: kind,
+                start: {
+                  type: 'zoned',
+                  local: '2026-04-01T09:00:00',
+                  timezone,
+                },
+                end: { type: 'zoned', local: '2026-04-01T10:00:00', timezone },
+              },
+        recurrence: { rrule: 'FREQ=WEEKLY;COUNT=3' },
+      });
+      await client.createEvent(resourceUrl, created.icalendar);
+
+      const recurrenceId = value('2026-04-08', '09:00');
+      const original = await client.getEvent(resourceUrl);
+      const moved = codec
+        .parse(calendarUrl, resourceUrl, original.icalendar)
+        .applyPatch({
+          recurrence: {
+            occurrence: {
+              action: 'set-fields',
+              viewerTimezone: timezone,
+              recurrenceId,
+              title: { action: 'set', value: 'Moved' },
+              timing: {
+                type: 'end',
+                start: value('2026-03-29', '00:30'),
+                end: value(
+                  kind === 'all-day' ? '2026-03-30' : '2026-03-29',
+                  '01:30',
+                ),
+              },
+            },
+          },
+        });
+      await client.updateEvent(resourceUrl, original.etag, moved.icalendar);
+
+      const refresh = async (start: string, end: string) => {
+        const range = { start, end };
+        const resources = await client.listEvents(calendarUrl, range);
+        const events = resources
+          .filter(({ href }) => href === resourceUrl)
+          .map(
+            ({ icalendar }) =>
+              codec.parse(calendarUrl, resourceUrl, icalendar).event,
+          );
+        const result = projectCalendarEventOccurrences(events, range, timezone);
+        expect(result.diagnostics).toEqual([]);
+        return result.occurrences.map(({ event, recurrenceId }) => [
+          event.title,
+          recurrenceId,
+        ]);
+      };
+      // The master is outside even the 32-hour padding for this 23-hour Sunday.
+      const sunday = () =>
+        refresh('2026-03-28T23:00:00Z', '2026-03-29T22:00:00Z');
+      expect(await sunday()).toEqual([['Moved', recurrenceId]]);
+
+      const stored = await client.getEvent(resourceUrl);
+      const refreshed = codec.parse(calendarUrl, resourceUrl, stored.icalendar);
+      expect(refreshed.event.recurrence?.overrides).toMatchObject([
+        { recurrenceId, timing: { start: value('2026-03-29', '00:30') } },
+      ]);
+      const skipped = refreshed.applyPatch({
+        recurrence: { exdate: { action: 'add', recurrenceId } },
+      });
+      await client.updateEvent(resourceUrl, stored.etag, skipped.icalendar);
+      expect(await sunday()).toEqual([]);
+      expect(
+        await refresh('2026-03-28T23:00:00Z', '2026-04-15T22:00:00Z'),
+      ).toEqual([
+        ['Weekly', value('2026-04-01', '09:00')],
+        ['Weekly', value('2026-04-15', '09:00')],
+      ]);
+    },
+  );
 
   it('round-trips a recurring master and detached overrides in one CalDAV resource', async () => {
     const uid = `radicale-${randomUUID()}@matrix-calendar-widget`;

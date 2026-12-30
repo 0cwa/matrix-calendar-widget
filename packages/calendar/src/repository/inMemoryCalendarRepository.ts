@@ -57,6 +57,7 @@ import {
   calendarEventRecurrenceIdentity,
   isSupportedCalendarEventOccurrenceExclusion,
   projectCalendarEventOccurrenceByRecurrenceId,
+  projectCalendarEventOccurrences,
 } from '../utils/calendarEventOccurrenceProjection';
 import {
   CalendarEventOccurrenceValidationError,
@@ -220,7 +221,7 @@ export class InMemoryCalendarRepository implements CalendarRepository {
       const calendarEvents = this.events.get(calendarId)!;
 
       for (const event of calendarEvents.values()) {
-        if (eventIntersectsRange(event, calendar, parsedRange)) {
+        if (eventIntersectsRange(event, calendar, parsedRange, range)) {
           result.push(cloneCalendarEvent(event));
         }
       }
@@ -483,14 +484,28 @@ function eventIntersectsRange(
   event: CalendarEvent,
   calendar: Calendar,
   range: ParsedRange,
+  query: CalendarTimeRange,
 ): boolean {
   const interval = eventInterval(event, calendar);
+  const recurrence = event.recurrence;
 
-  // Recurrence expansion belongs to the calendar-domain recurrence layer. Keep
-  // a recurring source available whenever its master starts before the query
-  // end so the caller can expand it into the visible range.
-  if (event.recurrence?.rrule || event.recurrence?.rdates?.length) {
-    return interval.start < range.end;
+  if (recurrence?.rrule || recurrence?.rdates?.length) {
+    if (interval.start < range.end) {
+      return true;
+    }
+    // A moved occurrence or an explicit RDATE can precede the master.
+    // Let the projector apply exclusions and the actual exception timing.
+    if (!recurrence.overrides?.length && !recurrence.rdates?.length) {
+      return false;
+    }
+    const zone =
+      event.timing.type === 'all-day'
+        ? (calendar.timezone ?? 'UTC')
+        : (DateTime.local().zoneName ?? 'UTC');
+    return (
+      projectCalendarEventOccurrences([event], query, zone).occurrences.length >
+      0
+    );
   }
 
   return interval.start < range.end && interval.end > range.start;
