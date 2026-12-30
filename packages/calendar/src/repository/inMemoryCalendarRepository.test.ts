@@ -1564,6 +1564,78 @@ describe('InMemoryCalendarRepository', () => {
     ]);
   });
 
+  it('lists a moved all-day occurrence before the master until it is skipped', async () => {
+    const event: CalendarEvent = {
+      ...events[1],
+      timing: {
+        type: 'all-day',
+        startDate: '2026-03-30',
+        endDate: '2026-03-31',
+      },
+      recurrence: { rrule: 'FREQ=WEEKLY;COUNT=3' },
+    };
+    const repository = new InMemoryCalendarRepository({
+      calendars,
+      events: [event],
+    });
+    // The 23-hour Sunday in Stockholm ends exactly when the series starts.
+    const range = {
+      start: '2026-03-28T23:00:00Z',
+      end: '2026-03-29T22:00:00Z',
+    };
+    const recurrenceId = { type: 'date' as const, value: '2026-04-06' };
+    await expect(repository.listEvents(['team'], range)).resolves.toEqual([]);
+
+    const moved = await repository.updateEvent('team', event.id, {
+      recurrence: {
+        occurrence: {
+          action: 'set-timing',
+          viewerTimezone: 'Europe/Stockholm',
+          recurrenceId,
+          timing: {
+            type: 'end',
+            start: { type: 'date', value: '2026-03-29' },
+            end: { type: 'date', value: '2026-03-30' },
+          },
+        },
+      },
+    });
+    await expect(repository.listEvents(['team'], range)).resolves.toEqual([
+      moved,
+    ]);
+    await repository.updateEvent('team', event.id, {
+      recurrence: { exdate: { action: 'add', recurrenceId } },
+    });
+    await expect(repository.listEvents(['team'], range)).resolves.toEqual([]);
+  });
+
+  it('lists an explicit timed recurrence date before the master in its own zone', async () => {
+    const event: CalendarEvent = {
+      ...events[0],
+      recurrence: {
+        rdates: [
+          {
+            type: 'date-time',
+            value: {
+              local: '2026-03-29T00:30:00',
+              timezone: 'Europe/Stockholm',
+            },
+          },
+        ],
+      },
+    };
+    const repository = new InMemoryCalendarRepository({
+      calendars,
+      events: [event],
+    });
+    await expect(
+      repository.listEvents(['team'], {
+        start: '2026-03-28T23:00:00Z',
+        end: '2026-03-29T00:00:00Z',
+      }),
+    ).resolves.toEqual([event]);
+  });
+
   it('uses the calendar timezone when filtering all-day events', async () => {
     const repository = createRepository();
 
